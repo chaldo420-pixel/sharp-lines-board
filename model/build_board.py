@@ -239,7 +239,12 @@ def skip_if_not_due(now_et):
         return False
     interval = _tier_interval(game_count)
     age_min = (now_et - snap_at).total_seconds() / 60.0
-    if age_min < interval:
+    # 1 minute of slack (Nov 28, 2026): the trigger fires on a 5-min
+    # grid but the snapshot is written ~30-50s after its tick, so the
+    # tick due at `interval` minutes is only ~interval - 0.8 min old
+    # and would otherwise always be skipped, stretching the cadence
+    # to the next grid tick (15 min on the 10-min tier).
+    if age_min < interval - 1:
         print(f"SKIPPED: last snapshot "
               f"{snap_at.strftime('%H:%M')} ET is {age_min:.1f} min old; "
               f"{game_count} games today -> {interval}-min tier — "

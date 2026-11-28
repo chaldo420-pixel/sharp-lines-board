@@ -787,7 +787,7 @@ class TestFlipMarker(unittest.TestCase):
         import build_board
         et = ZoneInfo("America/New_York")
         now = datetime(2026, 11, 21, 10, 0, tzinfo=et)
-        board = {"snapshotAt": (now - timedelta(minutes=4)).isoformat(),
+        board = {"snapshotAt": (now - timedelta(minutes=3)).isoformat(),
                  "rows": [{"game": "A @ B",
                            "gameDate": "2026-11-21"}],
                  "flaggedToday": ["2026-11-21|A @ B|P|Points|Over|11.5"]}
@@ -862,6 +862,39 @@ class TestLastTipoff(unittest.TestCase):
             build_board._board_path = lambda: path
             self.assertIsNone(build_board._last_tipoff_today(now))
             os.unlink(path)
+        finally:
+            build_board._board_path = orig
+
+    def test_skip_slack(self):
+        # 1-min slack (Nov 28, 2026): a snapshot 9.5 min old on the
+        # 10-min tier is due — the trigger grid + write latency
+        # otherwise stretches the cadence to 15 min. 8 min old is
+        # still skipped; same shape on the 5-min tier (4.5 due, 3 skip).
+        import os
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        import build_board
+        et = ZoneInfo("America/New_York")
+        now = datetime(2026, 11, 28, 12, 0, tzinfo=et)
+
+        def board(n_games, age_min):
+            rows = [{"game": f"Team{i} @ Team{i+1}",
+                     "gameDate": "2026-11-28"} for i in range(n_games)]
+            return {"snapshotAt":
+                    (now - timedelta(minutes=age_min)).isoformat(),
+                    "rows": rows}
+
+        orig = build_board._board_path
+        try:
+            for n_games, age_min, expected in [
+                    (5, 9.5, False), (5, 8, True),
+                    (4, 4.5, False), (4, 3, True)]:
+                path = self._write_board(board(n_games, age_min))
+                build_board._board_path = lambda p=path: p
+                self.assertEqual(
+                    build_board.skip_if_not_due(now), expected,
+                    f"{n_games} games, {age_min} min old")
+                os.unlink(path)
         finally:
             build_board._board_path = orig
 
