@@ -79,6 +79,7 @@
   }
   .refresh-btn:disabled { opacity: .55; cursor: default; }
   .refresh-status { font-size: 14px; color: var(--dim); margin-top: 4px; min-height: 18px; }
+  .refresh-cadence { font-size: 14px; color: var(--dim); margin-top: 2px; }
 
   /* --- flagged-today count --- */
   .flagged-today { margin-top: 12px; border-radius: var(--radius); border: 2px solid var(--accent); background: var(--surface); padding: 12px 16px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
@@ -220,6 +221,7 @@
     <button id="refreshBtn" class="refresh-btn">&#8635; Refresh live</button>
   </div>
   <p class="refresh-status" id="refreshStatus"></p>
+  <p class="refresh-cadence" id="refreshCadence"></p>
 
   <div class="flagged-today" id="flaggedTodayCard">
     <span class="ft-count" id="flaggedTodayCount">&mdash;</span>
@@ -260,7 +262,7 @@
 
   <div class="alerts-card">
     <h2>Alerts</h2>
-    <p>One alert per line at or above your threshold, best book first. Prop alerts also require a sharp anchor of at least 2 books including Pinnacle, Novig, ProphetX, BetOnline, Circa, BookMaker, Kalshi, Polymarket, or Sporttrade. The board refreshes every 10 minutes on busy slates, 8 AM until the last game tips off<span id="lastTipNote"></span>. Chat alerts come from the watcher that reads this board.</p>
+    <p>One alert per line at or above your threshold, best book first. Prop alerts also require a sharp anchor of at least 2 books including Pinnacle, Novig, ProphetX, BetOnline, Circa, BookMaker, Kalshi, Polymarket, or Sporttrade. Chat alerts come from the watcher that reads this board.</p>
     <div class="alert-controls">
       <label>Alert me at EV of&nbsp; + <input id="thresholdInput" type="number" min="0" max="50" step="0.5" value="2"> %</label>
       <button id="saveThreshold" class="save-btn" disabled>Save</button>
@@ -545,19 +547,22 @@ function render() {
     } catch (e) { threshold = Number(data.thresholdPct); }
   }
 
-  // last tip-off note: refreshes stop when the last game tips
-  var tipNote = $("lastTipNote");
-  if (tipNote) {
+  // refresh cadence line under the header: how often the board
+  // refreshes and when it stops (last tip-off today, never past 11 PM)
+  var cadence = $("refreshCadence");
+  if (cadence) {
     var tip = null;
     try { if (data.lastTipoff) tip = new Date(data.lastTipoff); } catch (e) { tip = null; }
+    var note;
     if (tip && !isNaN(tip.getTime())) {
       var th = tip.getHours(), tm = tip.getMinutes();
       var tap = th >= 12 ? "PM" : "AM";
       var th12 = th % 12; if (th12 === 0) th12 = 12;
-      tipNote.textContent = " (today: " + th12 + ":" + (tm < 10 ? "0" : "") + tm + " " + tap + " ET)";
+      note = " (today: " + th12 + ":" + (tm < 10 ? "0" : "") + tm + " " + tap + " ET)";
     } else {
-      tipNote.textContent = " (never past 11 PM ET)";
+      note = " (never past 11 PM ET)";
     }
+    cadence.textContent = "Board refreshes every 10 min on busy slates, 8 AM until the last game tips off" + note;
   }
 
   // game chips
