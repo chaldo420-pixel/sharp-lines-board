@@ -851,16 +851,42 @@ saveBtn.addEventListener("click", function () {
                 var nativePerm = await Notification.requestPermission();
                 granted = (nativePerm === 'granted');
               } catch (e3) { granted = false; }
-              if (!granted) {
-                try { granted = await OneSignal.Notifications.requestPermission(); } catch (e4) { granted = false; }
-              }
+              // Always ask OneSignal too, even when the native call already
+              // granted: OneSignal tracks permission in its own state, and
+              // the Diag showed it still reading false after a native grant.
+              // optIn() waits on that state, so it hangs forever unless
+              // OneSignal itself observes the grant. When permission is
+              // already granted this resolves at once with no prompt.
+              try {
+                var osGranted = await OneSignal.Notifications.requestPermission();
+                granted = granted || osGranted;
+              } catch (e4) { /* keep the native result */ }
               if (!granted) {
                 setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
                 btn.disabled = false;
                 return;
               }
               setStatus('Permission granted \u2014 finishing setup\u2026');
-              await OneSignal.User.PushSubscription.optIn();
+              // optIn() has hung silently before, so bound it: 20s, then
+              // report the failure instead of spinning forever.
+              var optInDone = false;
+              try {
+                await Promise.race([
+                  OneSignal.User.PushSubscription.optIn().then(function () { optInDone = true; }),
+                  new Promise(function (res) { setTimeout(res, 20000); })
+                ]);
+              } catch (e5) {
+                setStatus('Could not finish setup (' + (e5 && e5.message ? e5.message : e5) + ') \u2014 try again.');
+                btn.disabled = false;
+                await refreshDiag(OneSignal);
+                return;
+              }
+              if (!optInDone) {
+                setStatus('Setup timed out while creating the subscription \u2014 close and reopen the app, then try again.');
+                btn.disabled = false;
+                await refreshDiag(OneSignal);
+                return;
+              }
               showOn();
             }
           } catch (e) {
