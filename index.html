@@ -792,7 +792,10 @@ saveBtn.addEventListener("click", function () {
       var sw = 'n/a';
       try {
         var reg = await navigator.serviceWorker.getRegistration();
-        sw = reg ? ('registered, scope ' + reg.scope) : 'no registration';
+        if (!reg) { sw = 'no registration'; }
+        else {
+          sw = 'registered, scope ' + reg.scope + (reg.active ? ', active' : reg.installing ? ', installing' : reg.waiting ? ', waiting' : ', no active worker');
+        }
       } catch (e) { sw = 'error: ' + (e && e.message ? e.message : e); }
       var parts = [
         'supported: ' + safe(function () { return OneSignal.Notifications.isPushSupported(); }, 'n/a'),
@@ -856,6 +859,7 @@ saveBtn.addEventListener("click", function () {
                 btn.disabled = false;
                 return;
               }
+              setStatus('Permission granted \u2014 finishing setup\u2026');
               await OneSignal.User.PushSubscription.optIn();
               showOn();
             }
