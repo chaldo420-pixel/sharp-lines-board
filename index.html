@@ -781,6 +781,24 @@ saveBtn.addEventListener("click", function () {
     var statusEl = document.getElementById('pushStatus');
     var diagEl = document.getElementById('pushDiag');
     var OS = null;
+    // The OneSignal SDK never registered its worker on this phone (diag
+    // showed "no registration"), and the permission prompt stalls without
+    // one. Register the same worker script ourselves at page load so the
+    // SDK finds an existing registration to use. Same script + scope as
+    // the SDK expects, so it is reused, not replaced.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('OneSignalSDKWorker.js', { scope: './' }).then(function (reg) {
+        window.__swManual = 'registered ' + reg.scope;
+        if (OS) { refreshDiag(OS); }
+      }).catch(function (e) {
+        window.__swManual = 'failed: ' + (e && e.message ? e.message : e);
+        if (OS) { refreshDiag(OS); }
+      });
+    } else {
+      window.__swManual = 'unsupported';
+    }
+    // Keep the diag live so it also shows what happens while a tap hangs.
+    setInterval(function () { if (OS) { refreshDiag(OS); } }, 3000);
     if (!btn || !statusEl) return;
     function setStatus(text) { statusEl.textContent = text; }
     // Tiny on-device diagnostic: shows exactly where push setup sticks,
@@ -798,7 +816,8 @@ saveBtn.addEventListener("click", function () {
         'permission: ' + safe(function () { return OneSignal.Notifications.permission; }, 'n/a'),
         'opted in: ' + safe(function () { return OneSignal.User.PushSubscription.optedIn; }, 'n/a'),
         'sub id: ' + safe(function () { var id = OneSignal.User.PushSubscription.id; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
-        'worker: ' + sw
+        'worker: ' + sw,
+        'manual sw: ' + (window.__swManual || 'pending')
       ];
       diagEl.textContent = 'Diag — ' + parts.join(' · ');
     }
