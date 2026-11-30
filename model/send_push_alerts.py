@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Sharp Lines OneSignal push alerts — workflow step (DRAFT, not wired up).
+
+Runs AFTER model/build_board.py in the GitHub Actions workflow. Diffs the
+PREVIOUS board.json (saved to /tmp/board_prev.json before the build ran)
+against the NEW board.json, and sends ONE OneSignal push notification with
+the new placeable-slice lines, or sends nothing when there are none.
+
+Placeable slice: fairProb >= 0.55 AND bestEv >= 5.0 (same rule as the chat
+watcher, run_watcher.py). Alert kinds mirror the watcher:
+  - first-flag: lineKey in new flaggedToday but not in old flaggedToday,
+    with in-slice values in the new snapshot.
+  - crossed-into-slice: lineKey in old flaggedToday (flagged earlier today
+    below the slice), in-slice in the new snapshot, and NOT in-slice in the
+    previous snapshot's rows.
+  - FLIP: opposite side of the same line was flagged earlier today
+    (row flip/flipSide fields first, else the opposite lineKey in old
+    flaggedToday).
+
+Formatting of each alert line mirrors run_watcher.fmt_alert:
+  "GAME — Player Market Side Line, Book odds, +X% EV, ~Y% hit"
+  + " (crossed into slice)" when crossed, FLIP note on its own line.
+
+Env:
+  ONESIGNAL_APP_ID   OneSignal Web Push app id (public; hardcoded in the
+                     workflow YAML env — same value as in index.html).
+  ONESIGNAL_API_KEY  OneSignal REST API key (repo secret ONESIGNAL_API_KEY).
+  ONESIGNAL_API_URL  Optional override; default
+                     https://api.onesignal.com/notifications
+
+Usage:
+  python3 model/send_push_alerts.py /tmp/board_prev.json board.json
+
+Exit codes: 0 = push sent or nothing to send; 1 = new board unreadable or
+the OneSignal call failed (workflow runs this step with continue-on-error,
+so a push failure never blocks the board deploy); 2 = usage error.
+If the env vars are missing, the step prints a SKIP line and exits 0 (so
+the workflow stays green before the secrets are set up).
+
+Stdlib only (urllib) — no extra pip installs in CI.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+ET = ZoneInfo("America/New_York")
+SHARP = {"pinnacle", "novig", "prophetx", "betonline", "bookmaker",
+         "circa", "kalshi", "polymarket", "sporttrade"}
+BOARD_URL = "https://chaldo420-pixel.github.io/sharp-lines-board/"
+API_URL = os.environ.get(
+    "ONESIGNAL_API_URL", "https://api.onesignal.com/notifications")
+
+
+def fmt_line(line):
+    if line is None:
+        return ""
+    if isinstance(line, float) and line.is_integer():
+        return str(int(line))
+    return str(line)
+
+
+def line_key(r):
+    return (f"{r['gameDate']}|{r['game']}|{r.get('player') or ''}|"
+            f"{r['market']}|{r['side']}|{fmt_line(r.get('line'))}")
+
+
+def sharp_anchored(r):
+    anchor = r.get("anchor") or []
+    if r["kind"] == "game":
+        return "Pinnacle (no-vig)" in anchor
+    if len(anchor) < 2:
+        return False
+    return any(a.lower() in SHARP for a in anchor)
+
+
+def qualifies(r, today):
+    return (r.get("gameDate") == today
+            and (r.get("bestEv") or 0) >= 2.0
+            and not r.get("suppressed")
+            and sharp_anchored(r))
+
+
+def in_slice(r):
+    return (r.get("fairProb") or 0) >= 0.55 and (r.get("bestEv") or 0) >= 5.0
+
+
+def opposite_key(r):
+    """lineKey for the opposite side of the same line, or None."""
+    game = r["game"]
+    player = r.get("player") or ""
+    market = r["market"]
+    line = fmt_line(r.get("line"))
+    side = r["side"]
+    opp = None
+    if r["kind"] == "prop":
+        if side == "Over":
+            opp = "Under"
+        elif side == "Under":
+            opp = "Over"
+    else:
+        if market == "moneyline":
+            team = side[:-3] if side.endswith(" ML") else side
+            try:
+                away, home = [t.strip() for t in game.split(" @ ", 1)]
+            except ValueError:
+                return None
+            other = home if team == away else away
+            opp = f"{other} ML"
+        elif market == "total":
+            if side.startswith("Over "):
+                opp = "Under " + side[5:]
+            elif side.startswith("Under "):
+                opp = "Over " + side[6:]
+        elif market == "spread":
+            try:
+                away, home = [t.strip() for t in game.split(" @ ", 1)]
+                team_part, num_part = side.rsplit(" ", 1)
+                num = float(num_part)
+                other = home if team_part == away else away
+                opp = f"{other} {'+' if num < 0 else '-'}{abs(num):g}"
+            except ValueError:
+                return None
+    if opp is None:
+        return None
+    return f"{r['gameDate']}|{game}|{player}|{market}|{opp}|{line}"
+
+
+def fmt_odds(book, r):
+    odds = r["dk"] if book == "DraftKings" else r["fd"]
+    label = "DK" if book == "DraftKings" else "FD"
+    if odds is None:
+        return f"{label} n/a"
+    return f"{label} {'+' if odds > 0 else ''}{odds}"
+
+
+def fmt_alert(r, crossed=False):
+    game = r["game"]
+    if r["kind"] == "prop":
+        desc = (f"{r['player']} {r['market']} {r['side']} "
+                f"{fmt_line(r.get('line'))}")
+    else:
+        desc = r["side"]
+    text = (f"{game} \u2014 {desc}, {fmt_odds(r['bestBook'], r)}, "
+            f"+{r['bestEv']:.1f}% EV, ~{round(r['fairProb'] * 100)}% hit")
+    if crossed:
+        text += " (crossed into slice)"
+    return text
+
+
+def flip_note(r, old_flagged):
+    """FLIP note if the opposite side was flagged earlier today."""
+    if r.get("flip") and r.get("flipSide"):
+        return (f"FLIP: the {r['flipSide']} on this line was flagged earlier "
+                f"today \u2014 check if you placed it.")
+    ok = opposite_key(r)
+    if ok and ok in old_flagged:
+        if r["kind"] == "prop":
+            opp_side = "Under" if r["side"] == "Over" else "Over"
+            return (f"FLIP: the {opp_side} on this line was flagged earlier "
+                    f"today \u2014 check if you placed it.")
+        return ("FLIP: the other side of this line was flagged earlier "
+                "today \u2014 check if you placed it.")
+    return None
+
+
+def compute_alerts(prev, new, today):
+    """Return (alert_texts, stats) for the prev -> new board diff."""
+    old_flagged = {k for k in (prev.get("flaggedToday") or [])
+                   if k.startswith(today + "|")}
+    new_flagged = {k for k in (new.get("flaggedToday") or [])
+                   if k.startswith(today + "|")}
+    new_rows = {}
+    for r in new.get("rows") or []:
+        if qualifies(r, today):
+            new_rows[line_key(r)] = r
+    old_rows = {}
+    for r in prev.get("rows") or []:
+        if r.get("gameDate") == today:
+            old_rows[line_key(r)] = r
+    old_in_slice = {k for k, r in old_rows.items()
+                    if qualifies(r, today) and in_slice(r)}
+
+    alerts = []
+    kinds = {"first-flag": 0, "crossed": 0}
+
+    # (i) first-flag slice lines — in flaggedToday order (deterministic)
+    for k in new.get("flaggedToday") or []:
+        if k in old_flagged:
+            continue
+        r = new_rows.get(k)
+        if r is None or not in_slice(r):
+            continue
+        text = fmt_alert(r)
+        note = flip_note(r, old_flagged)
+        if note:
+            text += f"\n{note}"
+        alerts.append(text)
+        kinds["first-flag"] += 1
+
+    # (ii) crossed-into-slice lines — in new-rows order (deterministic)
+    for r in new.get("rows") or []:
+        k = line_key(r)
+        if k not in old_flagged:
+            continue
+        if k not in new_rows or not in_slice(new_rows[k]):
+            continue
+        if k in old_in_slice:
+            continue  # was already in-slice last snapshot; already pushed
+        text = fmt_alert(r, crossed=True)
+        note = flip_note(r, old_flagged)
+        if note:
+            text += f"\n{note}"
+        alerts.append(text)
+        kinds["crossed"] += 1
+
+    stats = {
+        "today": today,
+        "oldFlagged": len(old_flagged),
+        "newFlagged": len(new_flagged),
+        "firstFlagAlerts": kinds["first-flag"],
+        "crossedAlerts": kinds["crossed"],
+        "totalAlerts": len(alerts),
+    }
+    return alerts, stats
+
+
+def load_board(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def send_push(app_id, api_key, alerts):
+    n = len(alerts)
+    body = {
+        "app_id": app_id,
+        "included_segments": ["Subscribed Users"],
+        "headings": {"en": f"Sharp Lines: {n} new placeable line"
+                           f"{'s' if n != 1 else ''}"},
+        "contents": {"en": "\n\n".join(alerts)},
+        "url": BOARD_URL,
+        "data": {"kind": "slice-alert", "count": n},
+    }
+    req = urllib.request.Request(
+        API_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": f"Basic {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    return payload
+
+
+def main(argv):
+    if len(argv) != 3:
+        print("usage: send_push_alerts.py <prev_board.json> <new_board.json>",
+              file=sys.stderr)
+        return 2
+    prev_path, new_path = argv[1], argv[2]
+
+    try:
+        new = load_board(new_path)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: cannot read new board {new_path}: {e}", file=sys.stderr)
+        return 1
+    try:
+        prev = load_board(prev_path)
+    except (OSError, ValueError) as e:
+        # First run / missing prev board: treat as empty, so every
+        # in-slice line in the new board is a first-flag alert.
+        print(f"WARN: cannot read prev board {prev_path}: {e} "
+              f"(treating as empty)", file=sys.stderr)
+        prev = {}
+
+    snap_at = new.get("snapshotAt") or ""
+    try:
+        today = (datetime.fromisoformat(snap_at.replace("Z", "+00:00"))
+                 .astimezone(ET).strftime("%Y-%m-%d"))
+    except ValueError:
+        today = datetime.now(ET).strftime("%Y-%m-%d")
+
+    alerts, stats = compute_alerts(prev, new, today)
+    print(json.dumps(stats))
+    if not alerts:
+        print("NO_NEW_SLICE_LINES — nothing to push.")
+        return 0
+
+    app_id = os.environ.get("ONESIGNAL_APP_ID")
+    api_key = os.environ.get("ONESIGNAL_API_KEY")
+    if not app_id or not api_key:
+        print("SKIP: ONESIGNAL_APP_ID / ONESIGNAL_API_KEY not set — "
+              "push not configured yet. Lines that would have pushed:",
+              file=sys.stderr)
+        for a in alerts:
+            print("  " + a.replace("\n", " | "), file=sys.stderr)
+        return 0
+
+    try:
+        result = send_push(app_id, api_key, alerts)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:500]
+        print(f"ERROR: OneSignal HTTP {e.code}: {detail}", file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        print(f"ERROR: OneSignal request failed: {e}", file=sys.stderr)
+        return 1
+
+    notif_id = result.get("id")
+    if not notif_id:
+        # HTTP 200 but no id = no valid subscriptions in the audience.
+        print(f"WARN: OneSignal returned no notification id "
+              f"(likely zero subscribers): {result}", file=sys.stderr)
+        return 1
+    print(f"PUSH_SENT: notification {notif_id}, {len(alerts)} line(s), "
+          f"recipients={result.get('recipients')}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

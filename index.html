@@ -5,6 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sharp Lines</title>
 <link rel="apple-touch-icon" sizes="180x180" href="https://raw.githubusercontent.com/chaldo420-pixel/sharp-lines-board/main/icon-180.png?v=2">
+<link rel="manifest" href="./manifest.json">
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+<script>
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal) {
+    await OneSignal.init({
+      appId: "8889fd91-f7d9-49f9-be69-f983553a2c9c",
+      serviceWorkerPath: "sharp-lines-board/OneSignalSDKWorker.js",
+      serviceWorkerParam: { scope: "/sharp-lines-board/" },
+      welcomeNotification: { disable: true }
+    });
+  });
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -197,6 +210,12 @@
   }
   .save-btn:disabled { opacity: .4; cursor: default; }
   .alerts-count { font-size: 14px; color: var(--dim); margin-top: 10px; }
+  .push-btn {
+    border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 14px;
+    background: var(--accent); color: #0b120e; border: 0; cursor: pointer; font-family: inherit; min-height: 2.25rem;
+  }
+  .push-btn:disabled { opacity: .4; cursor: default; }
+  .push-status { font-size: 13px; color: var(--dim); }
 
   .footer { font-size: 12px; color: var(--dim); margin-top: 32px; line-height: 1.5; }
   .hidden { display: none !important; }
@@ -267,6 +286,10 @@
     <div class="alert-controls">
       <label>Alert me at EV of&nbsp; + <input id="thresholdInput" type="number" min="0" max="50" step="0.5" value="2"> %</label>
       <button id="saveThreshold" class="save-btn" disabled>Save</button>
+    </div>
+    <div class="alert-controls" id="pushRow">
+      <button id="pushSubscribe" class="push-btn" type="button" disabled>Enable push alerts</button>
+      <span id="pushStatus" class="push-status">Checking push support…</span>
     </div>
     <p class="alerts-count" id="alertsCount"></p>
   </div>
@@ -740,6 +763,55 @@ saveBtn.addEventListener("click", function () {
   } catch (e) {}
   $("pin").focus();
 })();
+</script>
+<script>
+  // OneSignal push subscribe button (v16 API). The button lives behind the
+  // PIN gate; the SDK init in <head> only sets up the subscription
+  // machinery and shows no prompt until this button is tapped.
+  (function () {
+    var btn = document.getElementById('pushSubscribe');
+    var statusEl = document.getElementById('pushStatus');
+    if (!btn || !statusEl) return;
+    function setStatus(text) { statusEl.textContent = text; }
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(async function (OneSignal) {
+      try {
+        if (!OneSignal.Notifications.isPushSupported()) {
+          setStatus('Push isn\u2019t available in this browser. On iPhone, add this page to your Home Screen and open it from the icon, then come back here.');
+          return;
+        }
+        var optedIn = OneSignal.User.PushSubscription.optedIn;
+        if (optedIn) {
+          btn.textContent = 'Push alerts on';
+          btn.disabled = true;
+          setStatus('You\u2019ll get a push for each new placeable line.');
+          return;
+        }
+        btn.disabled = false;
+        setStatus('Get a push on this phone the moment a new placeable line appears.');
+        btn.addEventListener('click', async function () {
+          btn.disabled = true;
+          setStatus('Waiting for the permission prompt…');
+          try {
+            var granted = await OneSignal.Notifications.requestPermission();
+            if (!granted) {
+              setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
+              btn.disabled = false;
+              return;
+            }
+            await OneSignal.User.PushSubscription.optIn();
+            btn.textContent = 'Push alerts on';
+            setStatus('You\u2019ll get a push for each new placeable line.');
+          } catch (e) {
+            setStatus('Couldn\u2019t enable push alerts — try again.');
+            btn.disabled = false;
+          }
+        });
+      } catch (e) {
+        setStatus('Push setup failed to load — try reloading the page.');
+      }
+    });
+  })();
 </script>
 </body>
 </html>
