@@ -296,6 +296,7 @@
       <button id="pushSubscribe" class="push-btn" type="button" disabled>Enable push alerts</button>
       <span id="pushStatus" class="push-status">Checking push support…</span>
     </div>
+    <div id="pushDiag" class="push-status" style="margin-top:6px"></div>
     <p class="alerts-count" id="alertsCount"></p>
   </div>
 
@@ -778,22 +779,47 @@ saveBtn.addEventListener("click", function () {
   (function () {
     var btn = document.getElementById('pushSubscribe');
     var statusEl = document.getElementById('pushStatus');
+    var diagEl = document.getElementById('pushDiag');
+    var OS = null;
     if (!btn || !statusEl) return;
     function setStatus(text) { statusEl.textContent = text; }
+    // Tiny on-device diagnostic: shows exactly where push setup sticks,
+    // so a "waiting for prompt" hang can be diagnosed without guessing.
+    function safe(fn, fallback) { try { var v = fn(); return (v === undefined || v === null || v === '') ? fallback : v; } catch (e) { return fallback; } }
+    async function refreshDiag(OneSignal) {
+      if (!diagEl) return;
+      var sw = 'n/a';
+      try {
+        var reg = await navigator.serviceWorker.getRegistration();
+        sw = reg ? ('registered, scope ' + reg.scope) : 'no registration';
+      } catch (e) { sw = 'error: ' + (e && e.message ? e.message : e); }
+      var parts = [
+        'supported: ' + safe(function () { return OneSignal.Notifications.isPushSupported(); }, 'n/a'),
+        'permission: ' + safe(function () { return OneSignal.Notifications.permission; }, 'n/a'),
+        'opted in: ' + safe(function () { return OneSignal.User.PushSubscription.optedIn; }, 'n/a'),
+        'sub id: ' + safe(function () { var id = OneSignal.User.PushSubscription.id; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
+        'worker: ' + sw
+      ];
+      diagEl.textContent = 'Diag — ' + parts.join(' · ');
+    }
     function showOn() {
       btn.textContent = 'Push alerts on \u2014 tap to turn off';
       btn.disabled = false;
       setStatus('You will get a push for each new placeable line.');
+      if (OS) { refreshDiag(OS); }
     }
     function showOff() {
       btn.textContent = 'Enable push alerts';
       btn.disabled = false;
       setStatus('Get a push on this phone the moment a new placeable line appears.');
+      if (OS) { refreshDiag(OS); }
     }
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     OneSignalDeferred.push(async function (OneSignal) {
+      OS = OneSignal;
       try {
         if (!OneSignal.Notifications.isPushSupported()) {
+          await refreshDiag(OneSignal);
           setStatus('Push is not available in this browser. On iPhone, add this page to your Home Screen and open it from the icon, then come back here.');
           return;
         }
