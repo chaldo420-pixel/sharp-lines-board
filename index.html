@@ -14,17 +14,23 @@
 <script>
   window.OneSignalDeferred = window.OneSignalDeferred || [];
   OneSignalDeferred.push(async function(OneSignal) {
-    await OneSignal.init({
-      appId: "8889fd91-f7d9-49f9-be69-f983553a2c9c",
-      serviceWorkerPath: "sharp-lines-board/OneSignalSDKWorker.js",
-      serviceWorkerParam: { scope: "/sharp-lines-board/" },
-      // Off by default, always: nobody is subscribed until they tap the
-      // toggle and Allow. autoResubscribe:false stops OneSignal silently
-      // re-subscribing a returning visitor (e.g. after clearing browser
-      // data) — the toggle is the only way on.
-      autoResubscribe: false,
-      welcomeNotification: { disable: true }
-    });
+    window.__osInit = 'starting';
+    try {
+      await OneSignal.init({
+        appId: "8889fd91-f7d9-49f9-be69-f983553a2c9c",
+        serviceWorkerPath: "sharp-lines-board/OneSignalSDKWorker.js",
+        serviceWorkerParam: { scope: "/sharp-lines-board/" },
+        // Off by default, always: nobody is subscribed until they tap the
+        // toggle and Allow. autoResubscribe:false stops OneSignal silently
+        // re-subscribing a returning visitor (e.g. after clearing browser
+        // data) — the toggle is the only way on.
+        autoResubscribe: false,
+        welcomeNotification: { disable: true }
+      });
+      window.__osInit = 'done';
+    } catch (e) {
+      window.__osInit = 'error: ' + (e && e.message ? e.message : e);
+    }
   });
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -804,6 +810,8 @@ saveBtn.addEventListener("click", function () {
         'standalone: ' + safe(function () { return (window.navigator.standalone === true) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); }, 'n/a'),
         'opted in: ' + safe(function () { return OneSignal.User.PushSubscription.optedIn; }, 'n/a'),
         'sub id: ' + safe(function () { var id = OneSignal.User.PushSubscription.id; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
+        'os id: ' + safe(function () { var id = OneSignal.User.onesignalId; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
+        'init: ' + safe(function () { return window.__osInit || 'pending'; }, 'n/a'),
         'worker: ' + sw,
         'manual sw: ' + (window.__swManual || 'pending')
       ];
