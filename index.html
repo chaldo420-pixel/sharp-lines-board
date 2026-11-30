@@ -857,9 +857,14 @@ saveBtn.addEventListener("click", function () {
               // optIn() waits on that state, so it hangs forever unless
               // OneSignal itself observes the grant. When permission is
               // already granted this resolves at once with no prompt.
+              // Bound to 5s: OneSignal's wrapper has hung before, and it
+              // must never block the flow when the native grant is in hand.
               try {
-                var osGranted = await OneSignal.Notifications.requestPermission();
-                granted = granted || osGranted;
+                var osGranted = await Promise.race([
+                  OneSignal.Notifications.requestPermission(),
+                  new Promise(function (res) { setTimeout(function () { res('timeout'); }, 5000); })
+                ]);
+                granted = granted || (osGranted === true);
               } catch (e4) { /* keep the native result */ }
               if (!granted) {
                 setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
