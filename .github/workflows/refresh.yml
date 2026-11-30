@@ -79,7 +79,7 @@ jobs:
       - name: Stage site for Pages
         run: |
           mkdir -p _site
-          cp index.html board.json manifest.json OneSignalSDKWorker.js icon-192.png icon-512.png _site/
+          cp index.html board.json manifest.webmanifest OneSignalSDKWorker.js icon-192.png icon-512.png _site/
 
       - name: Deploy to gh-pages branch
         uses: peaceiris/actions-gh-pages@v4
