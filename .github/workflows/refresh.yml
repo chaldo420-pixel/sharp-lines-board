@@ -6,18 +6,15 @@
 # 08:00-23:00 ET window and to the PropLine daily budget, so the
 # cron below is deliberately wider than the window (UTC hours
 # cover both EST and EDT); out-of-window runs exit quietly.
-#
 # The PropLine key comes ONLY from the PROPLINE_API_KEY repo
 # secret (Settings -> Secrets and variables -> Actions). It is
 # never written to a file or echoed to the log. If the secret
 # is missing the run fails with a clear error.
-#
 # The workflow also commits the fresh board.json back to main
 # (so the raw.githubusercontent.com URL keeps working) and
 # persists the daily PropLine call counter in
 # requests_log.jsonl. Pushes made with GITHUB_TOKEN do not
 # re-trigger workflows, so this cannot loop.
-#
 # DEPLOY (Nov 20 2026): the site deploys by pushing the built
 # _site directory to the gh-pages branch (Pages source: "Deploy
 # from a branch", branch gh-pages, folder /). The old
@@ -37,15 +34,12 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: sharp-lines-refresh
-  cancel-in-progress: false
-
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Check out
+      - name: Check out repo
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -53,28 +47,48 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Save previous board for push diff
+        run: cp board.json /tmp/board_prev.json 2>/dev/null || true
+
       - name: Refresh board from PropLine
         env:
           PROPLINE_API_KEY: ${{ secrets.PROPLINE_API_KEY }}
         run: python3 model/build_board.py
 
+      - name: Send OneSignal push alerts
+        continue-on-error: true
+        env:
+          ONESIGNAL_APP_ID: 8889fd91-f7d9-49f9-be69-f983553a2c9c
+          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
+        run: python3 model/send_push_alerts.py /tmp/board_prev.json board.json
+
       - name: Commit updated board and call log
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add board.json requests_log.jsonl
-          git diff --cached --quiet || git commit -m "Refresh board snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git diff --cached --quiet && echo "No board changes to commit" || git commit -m "Refresh board"
           git push
 
       - name: Stage site for Pages
         run: |
+          rm -rf _site
           mkdir -p _site
-          cp index.html board.json _site/
+          cp index.html board.json manifest.json OneSignalSDKWorker.js icon-192.png icon-512.png _site/
+          touch _site/.nojekyll
 
-      - name: Deploy to gh-pages branch
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./_site
-          publish_branch: gh-pages
-          commit_message: "Deploy board snapshot ${{ github.sha }}"
+      - name: Deploy to gh-pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin gh-pages || true
+          git checkout --orphan gh-pages-tmp || git checkout -b gh-pages-tmp
+          git rm -rf . >/dev/null 2>&1 || true
+          cp -r _site/. .
+          rm -rf _site
+          git add -A
+          git diff --cached --quiet && echo "No site changes to deploy" && git checkout main || git commit -m "Deploy site"
+          git branch -D gh-pages || true
+          git branch -m gh-pages
+          git push --force origin gh-pages
+          git checkout main
