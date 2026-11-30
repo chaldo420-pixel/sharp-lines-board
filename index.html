@@ -18,7 +18,12 @@
     try {
       await OneSignal.init({
         appId: "8889fd91-f7d9-49f9-be69-f983553a2c9c",
-        safari_web_id: "web.onesignal.auto.67f7c7cd-fb70-49d1-aa8c-90d60d7056be",
+        // No safari_web_id: OneSignal's Web SDK reference says it is for
+        // the LEGACY Safari path only and modern Safari (macOS 13+ /
+        // iOS 16.4+) uses VAPID instead. With it present, the iOS
+        // subscription was created locally (sub id existed) but never
+        // became "subscribed" server-side (dashboard stayed at 0), so
+        // pushes went to an empty audience. Removed Nov 30 ~6:08 PM.
         serviceWorkerPath: "sharp-lines-board/OneSignalSDKWorker.js",
         serviceWorkerParam: { scope: "/sharp-lines-board/" },
         // Off by default, always: nobody is subscribed until they tap the
