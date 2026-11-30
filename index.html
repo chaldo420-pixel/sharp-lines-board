@@ -765,50 +765,59 @@ saveBtn.addEventListener("click", function () {
 })();
 </script>
 <script>
-  // OneSignal push subscribe button (v16 API). The button lives behind the
-  // PIN gate; the SDK init in <head> only sets up the subscription
-  // machinery and shows no prompt until this button is tapped.
+  // OneSignal push toggle (v16 API). One button, on and off: the
+  // subscription lives on this device/browser, so each person controls
+  // their own phone. The button lives behind the PIN gate; the SDK init
+  // in <head> only sets up the subscription machinery and shows no
+  // prompt until this button is tapped.
   (function () {
     var btn = document.getElementById('pushSubscribe');
     var statusEl = document.getElementById('pushStatus');
     if (!btn || !statusEl) return;
     function setStatus(text) { statusEl.textContent = text; }
+    function showOn() {
+      btn.textContent = 'Push alerts on \u2014 tap to turn off';
+      btn.disabled = false;
+      setStatus('You will get a push for each new placeable line.');
+    }
+    function showOff() {
+      btn.textContent = 'Enable push alerts';
+      btn.disabled = false;
+      setStatus('Get a push on this phone the moment a new placeable line appears.');
+    }
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     OneSignalDeferred.push(async function (OneSignal) {
       try {
         if (!OneSignal.Notifications.isPushSupported()) {
-          setStatus('Push isn\u2019t available in this browser. On iPhone, add this page to your Home Screen and open it from the icon, then come back here.');
+          setStatus('Push is not available in this browser. On iPhone, add this page to your Home Screen and open it from the icon, then come back here.');
           return;
         }
-        var optedIn = OneSignal.User.PushSubscription.optedIn;
-        if (optedIn) {
-          btn.textContent = 'Push alerts on';
-          btn.disabled = true;
-          setStatus('You\u2019ll get a push for each new placeable line.');
-          return;
-        }
-        btn.disabled = false;
-        setStatus('Get a push on this phone the moment a new placeable line appears.');
+        if (OneSignal.User.PushSubscription.optedIn) { showOn(); } else { showOff(); }
         btn.addEventListener('click', async function () {
           btn.disabled = true;
-          setStatus('Waiting for the permission prompt…');
           try {
-            var granted = await OneSignal.Notifications.requestPermission();
-            if (!granted) {
-              setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
-              btn.disabled = false;
-              return;
+            if (OneSignal.User.PushSubscription.optedIn) {
+              await OneSignal.User.PushSubscription.optOut();
+              showOff();
+              setStatus('Push alerts off. Tap the button any time to turn them back on.');
+            } else {
+              setStatus('Waiting for the permission prompt\u2026');
+              var granted = await OneSignal.Notifications.requestPermission();
+              if (!granted) {
+                setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
+                btn.disabled = false;
+                return;
+              }
+              await OneSignal.User.PushSubscription.optIn();
+              showOn();
             }
-            await OneSignal.User.PushSubscription.optIn();
-            btn.textContent = 'Push alerts on';
-            setStatus('You\u2019ll get a push for each new placeable line.');
           } catch (e) {
-            setStatus('Couldn\u2019t enable push alerts — try again.');
-            btn.disabled = false;
+            setStatus('Could not change push settings \u2014 try again.');
+            if (OneSignal.User.PushSubscription.optedIn) { showOn(); } else { showOff(); }
           }
         });
       } catch (e) {
-        setStatus('Push setup failed to load — try reloading the page.');
+        setStatus('Push setup failed to load \u2014 try reloading the page.');
       }
     });
   })();
