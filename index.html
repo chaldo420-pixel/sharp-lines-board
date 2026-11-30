@@ -794,6 +794,7 @@ saveBtn.addEventListener("click", function () {
         'supported: ' + safe(function () { return OneSignal.Notifications.isPushSupported(); }, 'n/a'),
         'permission: ' + safe(function () { return OneSignal.Notifications.permission; }, 'n/a'),
         'native permission: ' + safe(function () { return (window.Notification && Notification.permission) || 'n/a'; }, 'n/a'),
+        'standalone: ' + safe(function () { return (window.navigator.standalone === true) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); }, 'n/a'),
         'opted in: ' + safe(function () { return OneSignal.User.PushSubscription.optedIn; }, 'n/a'),
         'sub id: ' + safe(function () { var id = OneSignal.User.PushSubscription.id; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
         'worker: ' + sw,
@@ -832,19 +833,19 @@ saveBtn.addEventListener("click", function () {
               setStatus('Push alerts off. Tap the button any time to turn them back on.');
             } else {
               setStatus('Waiting for the permission prompt\u2026');
-              // OneSignal's requestPermission has been hanging on this phone
-              // even with the worker registered. Give it 8s, then ask the
-              // system directly with the native call instead.
-              var granted = await Promise.race([
-                OneSignal.Notifications.requestPermission(),
-                new Promise(function (res) { setTimeout(function () { res('timeout'); }, 8000); })
-              ]);
-              if (granted === 'timeout') {
-                setStatus('The prompt is taking too long \u2014 trying the system prompt directly\u2026');
-                try {
-                  var nativePerm = await Notification.requestPermission();
-                  granted = (nativePerm === 'granted');
-                } catch (e2) { granted = false; }
+              // Ask iOS directly, as the first call inside this tap:
+              // iOS only shows the prompt while the tap gesture is fresh,
+              // and OneSignal's wrapper does async setup first, so by the
+              // time it asks, the gesture has expired and the prompt never
+              // appears (and its promise just hangs). The native call here
+              // runs synchronously in the gesture.
+              var granted = false;
+              try {
+                var nativePerm = await Notification.requestPermission();
+                granted = (nativePerm === 'granted');
+              } catch (e3) { granted = false; }
+              if (!granted) {
+                try { granted = await OneSignal.Notifications.requestPermission(); } catch (e4) { granted = false; }
               }
               if (!granted) {
                 setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
