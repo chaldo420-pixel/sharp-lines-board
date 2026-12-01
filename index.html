@@ -313,7 +313,13 @@
 "use strict";
 // PIN is checked client-side only (SHA-256 hash). Casual protection only.
 var PIN_HASH = "27aa85d9579166a014c206c41971b23eadb20ac6a42aca4a88f7e64cf25fa6a2";
-var DATA_URL = "./board.json";
+// Board data comes straight from the repo (raw.githubusercontent), which
+// updates the instant the workflow commits a new board — GitHub Pages
+// takes ~30s to publish the same file, so reading from Pages made every
+// tapped push sit blank for ~30s. Falls back to the Pages copy if the
+// repo copy ever fails to load.
+var DATA_URL = "https://raw.githubusercontent.com/chaldo420-pixel/sharp-lines-board/main/board.json";
+var DATA_FALLBACK_URL = "./board.json";
 var REFRESH_MS = 5 * 60 * 1000;
 
 var SHARP_BOOKS = ["pinnacle", "novig", "prophetx", "betonline", "bookmaker", "circa", "kalshi", "polymarket", "sporttrade"];
@@ -728,8 +734,17 @@ async function loadBoard(manual) {
   var btn = $("refreshBtn");
   if (manual) { status.textContent = "Refreshing\u2026"; btn.disabled = true; }
   try {
-    var res = await fetch(DATA_URL + "?t=" + Date.now(), { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
+    var res;
+    try {
+      res = await fetch(DATA_URL + "?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+    } catch (e1) {
+      // Repo copy failed — fall back to the copy GitHub Pages published
+      // for this site. Pages lags the repo by ~30s after each refresh,
+      // so the repo copy is normally the fresh one.
+      res = await fetch(DATA_FALLBACK_URL + "?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+    }
     data = await res.json();
     hasLoaded = true;
     status.textContent = "";
