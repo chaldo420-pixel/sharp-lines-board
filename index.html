@@ -739,18 +739,23 @@ async function loadBoard(manual) {
   var btn = $("refreshBtn");
   if (manual) { status.textContent = "Refreshing\u2026"; btn.disabled = true; }
   try {
-    var res;
-    try {
-      res = await fetch(DATA_URL + "?t=" + Date.now(), { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-    } catch (e1) {
-      // Repo copy failed — fall back to the copy GitHub Pages published
-      // for this site. Pages lags the repo by ~30s after each refresh,
-      // so the repo copy is normally the fresh one.
-      res = await fetch(DATA_FALLBACK_URL + "?t=" + Date.now(), { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-    }
-    data = await res.json();
+    // Fetch the repo copy and the Pages copy in parallel and show
+    // whichever is newer. The repo copy is normally freshest, but
+    // raw.githubusercontent can serve a stale copy for a few minutes
+    // after a refresh lands; the Pages copy deploys ~30s after each
+    // refresh, so racing both cuts the wait to under a minute.
+    var results = await Promise.allSettled([
+      fetch(DATA_URL + "?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
+      fetch(DATA_FALLBACK_URL + "?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    ]);
+    var boards = results.filter(function (x) { return x.status === "fulfilled" && x.value && x.value.rows; }).map(function (x) { return x.value; });
+    if (!boards.length) throw new Error("both copies failed");
+    boards.sort(function (a, b) {
+      var ta = Date.parse(a.snapshotAt || a.generatedAt || "") || 0;
+      var tb = Date.parse(b.snapshotAt || b.generatedAt || "") || 0;
+      return tb - ta;
+    });
+    data = boards[0];
     hasLoaded = true;
     status.textContent = "";
     render();
