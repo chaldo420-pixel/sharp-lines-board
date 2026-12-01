@@ -151,6 +151,27 @@ def fmt_alert(r, crossed=False):
     return text
 
 
+def alert_record(r, crossed=False, note=None):
+    """Structured record for one alerted line, saved into board.json so
+    tapping a push can show exactly that push's lines."""
+    book = r.get("bestBook") or ""
+    odds = r["dk"] if book == "DraftKings" else r["fd"]
+    return {
+        "game": r["game"],
+        "kind": r["kind"],
+        "player": r.get("player") or "",
+        "market": r["market"],
+        "side": r["side"],
+        "line": fmt_line(r.get("line")),
+        "book": book,
+        "odds": odds,
+        "bestEv": r.get("bestEv"),
+        "fairProb": r.get("fairProb"),
+        "crossed": bool(crossed),
+        "flip": note,
+    }
+
+
 def flip_note(r, old_flagged):
     """FLIP note if the opposite side was flagged earlier today."""
     if r.get("flip") and r.get("flipSide"):
@@ -168,7 +189,9 @@ def flip_note(r, old_flagged):
 
 
 def compute_alerts(prev, new, today):
-    """Return (alert_texts, stats) for the prev -> new board diff."""
+    """Return (alert_texts, alert_records, stats) for the prev -> new
+    board diff. Records carry the same lines in structured form for
+    the board's tapped-push view (see recentPushes)."""
     old_flagged = {k for k in (prev.get("flaggedToday") or [])
                    if k.startswith(today + "|")}
     new_flagged = {k for k in (new.get("flaggedToday") or [])
@@ -185,6 +208,7 @@ def compute_alerts(prev, new, today):
                     if qualifies(r, today) and in_slice(r)}
 
     alerts = []
+    records = []
     kinds = {"first-flag": 0, "crossed": 0}
 
     # (i) first-flag slice lines — in flaggedToday order (deterministic)
@@ -199,6 +223,7 @@ def compute_alerts(prev, new, today):
         if note:
             text += f"\n{note}"
         alerts.append(text)
+        records.append(alert_record(r, crossed=False, note=note))
         kinds["first-flag"] += 1
 
     # (ii) crossed-into-slice lines — in new-rows order (deterministic)
@@ -215,6 +240,7 @@ def compute_alerts(prev, new, today):
         if note:
             text += f"\n{note}"
         alerts.append(text)
+        records.append(alert_record(r, crossed=True, note=note))
         kinds["crossed"] += 1
 
     stats = {
@@ -225,7 +251,7 @@ def compute_alerts(prev, new, today):
         "crossedAlerts": kinds["crossed"],
         "totalAlerts": len(alerts),
     }
-    return alerts, stats
+    return alerts, records, stats
 
 
 def load_board(path):
@@ -233,7 +259,17 @@ def load_board(path):
         return json.load(f)
 
 
-def send_push(app_id, api_key, alerts):
+def save_board_with_pushes(new_path, new, batches):
+    """Write recentPushes into the new board.json (compact, like
+    build_board.py) so the board can show a tapped push's lines.
+    Called on every run — even with no new alerts — so a refresh
+    never wipes the batches carried forward from the prev board."""
+    new["recentPushes"] = batches
+    with open(new_path, "w", encoding="utf-8") as f:
+        json.dump(new, f, separators=(",", ":"))
+
+
+def send_push(app_id, api_key, alerts, batch_id):
     n = len(alerts)
     body = {
         "app_id": app_id,
@@ -241,8 +277,8 @@ def send_push(app_id, api_key, alerts):
         "headings": {"en": f"Sharp Lines: {n} new placeable line"
                            f"{'s' if n != 1 else ''}"},
         "contents": {"en": "\n\n".join(alerts)},
-        "url": BOARD_URL,
-        "data": {"kind": "slice-alert", "count": n},
+        "url": BOARD_URL + "?push=" + batch_id,
+        "data": {"kind": "slice-alert", "count": n, "batch": batch_id},
     }
     req = urllib.request.Request(
         API_URL,
@@ -281,20 +317,32 @@ def main(argv):
 
     snap_at = new.get("snapshotAt") or ""
     try:
-        today = (datetime.fromisoformat(snap_at.replace("Z", "+00:00"))
-                 .astimezone(ET).strftime("%Y-%m-%d"))
+        snap_dt = (datetime.fromisoformat(snap_at.replace("Z", "+00:00"))
+                   .astimezone(ET))
     except ValueError:
-        today = datetime.now(ET).strftime("%Y-%m-%d")
+        snap_dt = datetime.now(ET)
+    today = snap_dt.strftime("%Y-%m-%d")
+    # One batch per refresh: the push URL carries ?push=<batch id> so a
+    # tap opens the board on exactly that push's lines.
+    batch_id = snap_dt.strftime("%Y%m%d-%H%M")
+    batch_time = snap_dt.strftime("%I:%M %p").lstrip("0")
+    day_prefix = snap_dt.strftime("%Y%m%d")
+    batches = [b for b in (prev.get("recentPushes") or [])
+               if isinstance(b, dict)
+               and str(b.get("id", "")).startswith(day_prefix)]
+    batches = batches[-10:]
 
-    alerts, stats = compute_alerts(prev, new, today)
+    alerts, records, stats = compute_alerts(prev, new, today)
     print(json.dumps(stats))
     if not alerts:
+        save_board_with_pushes(new_path, new, batches)
         print("NO_NEW_SLICE_LINES — nothing to push.")
         return 0
 
     app_id = os.environ.get("ONESIGNAL_APP_ID")
     api_key = os.environ.get("ONESIGNAL_API_KEY")
     if not app_id or not api_key:
+        save_board_with_pushes(new_path, new, batches)
         print("SKIP: ONESIGNAL_APP_ID / ONESIGNAL_API_KEY not set — "
               "push not configured yet. Lines that would have pushed:",
               file=sys.stderr)
@@ -303,21 +351,27 @@ def main(argv):
         return 0
 
     try:
-        result = send_push(app_id, api_key, alerts)
+        result = send_push(app_id, api_key, alerts, batch_id)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
+        save_board_with_pushes(new_path, new, batches)
         print(f"ERROR: OneSignal HTTP {e.code}: {detail}", file=sys.stderr)
         return 1
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        save_board_with_pushes(new_path, new, batches)
         print(f"ERROR: OneSignal request failed: {e}", file=sys.stderr)
         return 1
 
     notif_id = result.get("id")
     if not notif_id:
         # HTTP 200 but no id = no valid subscriptions in the audience.
+        save_board_with_pushes(new_path, new, batches)
         print(f"WARN: OneSignal returned no notification id "
               f"(likely zero subscribers): {result}", file=sys.stderr)
         return 1
+    batches = (batches + [{"id": batch_id, "time": batch_time,
+                           "alerts": records}])[-10:]
+    save_board_with_pushes(new_path, new, batches)
     print(f"PUSH_SENT: notification {notif_id}, {len(alerts)} line(s), "
           f"recipients={result.get('recipients')}")
     return 0

@@ -258,6 +258,7 @@
   </div>
   <p class="refresh-status" id="refreshStatus"></p>
   <p class="refresh-cadence" id="refreshCadence"></p>
+  <div class="plays" id="tappedPush" style="display:none"></div>
 
   <div class="chips-label">Filter by game</div>
   <div class="chips" id="chips" role="group" aria-label="Filter by game"></div>
@@ -591,6 +592,42 @@ function render() {
       note = " (never past 11 PM ET)";
     }
     cadence.textContent = "Board refreshes every 10 min on busy slates, 8 AM until the last game tips off" + note;
+  }
+
+  // tapped push (?push=<batchId>): show exactly the lines from the
+  // notification that was tapped, so they don't vanish with it —
+  // the push URL carries the batch id, and board.json carries the
+  // batch in recentPushes (written by send_push_alerts.py).
+  var tapped = $("tappedPush");
+  if (tapped) {
+    var batchId = null;
+    try { batchId = new URLSearchParams(window.location.search).get("push"); } catch (e) { batchId = null; }
+    if (!batchId) {
+      tapped.innerHTML = "";
+      tapped.style.display = "none";
+    } else {
+      tapped.style.display = "";
+      var batches = data.recentPushes || [];
+      var batch = null;
+      for (var i = 0; i < batches.length; i++) { if (batches[i].id === batchId) { batch = batches[i]; break; } }
+      if (!batch) {
+        tapped.innerHTML = '<div class="empty">That push has rolled off the board &mdash; it was from an earlier refresh.</div>';
+      } else {
+        var html = '<div class="section-head"><h2 class="rest">This push &mdash; ' + batch.time + ' ET</h2></div>';
+        batch.alerts.forEach(function (a) {
+          var desc = a.kind === "prop" ? (a.player + " " + a.market + " " + a.side + " " + a.line) : a.side;
+          var bookShort = a.book === "DraftKings" ? "DK" : (a.book === "FanDuel" ? "FD" : (a.book || ""));
+          var odds = (a.odds === null || a.odds === undefined) ? "n/a" : ((a.odds > 0 ? "+" : "") + a.odds);
+          var sub = bookShort + " " + odds + " &middot; Est. hit rate " + fairProbPct(a.fairProb) + (a.crossed ? " &middot; crossed into slice" : "");
+          html += '<article class="play"><div class="play-top"><div class="left"><h3>' + a.game + " &mdash; " + desc + "</h3>" +
+            '<div class="play-sub">' + sub + "</div></div>" +
+            '<div class="ev-wrap">' + evBadgeHtml(a.bestEv, false) +
+            '<div class="ev-caption">best EV &middot; ' + bookShort + "</div></div></div>" +
+            (a.flip ? '<div class="flip-pill">' + a.flip + "</div>" : "") + "</article>";
+        });
+        tapped.innerHTML = html;
+      }
+    }
   }
 
   // game chips
