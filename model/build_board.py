@@ -86,7 +86,8 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fetch_propline import (  # noqa: E402
-    _odds_for_event, list_events, parse_game_lines, parse_props)
+    PROP_MARKET_DISPLAY, _odds_for_event, best_line_links,
+    list_events, parse_game_lines, parse_props)
 from poll import (  # noqa: E402
     ALERT_THRESHOLD_EV, BUDGET_CAP, BUDGET_ESTIMATE_CALLS,
     in_window, run_game_rows, run_prop_rows, today_total)
@@ -517,6 +518,112 @@ def _apply_one_side(rows, old_flagged, date_str):
             row["suppressed"] = True
 
 
+def _load_prev_links(now_et):
+    """lineKey -> (dkLink, fdLink) from the previous same-day board.
+
+    The checked-out board.json is the cache: links attached on an
+    earlier refresh today carry forward, so /best-line is only
+    fetched for events with a qualifying row still missing a link.
+    A missing file, corrupt JSON, a previous-day snapshot, or rows
+    without links all mean an empty map. Game rows never carry
+    links (props only).
+    """
+    try:
+        with open(_board_path(), encoding="utf-8") as f:
+            board = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    try:
+        snap_at = datetime.fromisoformat(board["snapshotAt"])
+    except (KeyError, ValueError, TypeError):
+        return {}
+    if snap_at.tzinfo is not None:
+        snap_at = snap_at.astimezone(ET)
+    else:
+        snap_at = snap_at.replace(tzinfo=ET)
+    if snap_at.strftime("%Y-%m-%d") != now_et.strftime("%Y-%m-%d"):
+        return {}
+    links = {}
+    for r in board.get("rows") or []:
+        if not isinstance(r, dict):
+            continue
+        dk = r.get("dkLink")
+        fd = r.get("fdLink")
+        if dk or fd:
+            links[line_key(r)] = (dk, fd)
+    return links
+
+
+def _attach_bet_links(rows, events, counter, date_str, now_et):
+    """Attach dkLink/fdLink to qualifying prop rows. Props only.
+
+    Carry forward from the previous same-day board, then fetch
+    /best-line (1 PropLine call per event) for events with a
+    qualifying, non-suppressed prop row still missing both links.
+    A fetched event fills every such row of that event. Fetches
+    are budget-guarded one call at a time and logged to the daily
+    call counter, so the free-tier cap still holds. A failed fetch
+    leaves the rows link-less and the next refresh retries.
+    Returns (link_calls, rows_with_a_link).
+    """
+    market_key = {v: k for k, v in PROP_MARKET_DISPLAY.items()}
+    game_event = {}
+    for ev in events:
+        game_event[f"{ev.get('away_team')} @ {ev.get('home_team')}"] = (
+            ev.get("id"))
+    prev_links = _load_prev_links(now_et)
+    missing = {}
+    for r in rows:
+        if r.get("kind") != "prop":
+            continue
+        if not _qualifies(r, date_str) or r.get("suppressed"):
+            continue
+        prev = prev_links.get(line_key(r))
+        if prev:
+            if prev[0]:
+                r["dkLink"] = prev[0]
+            if prev[1]:
+                r["fdLink"] = prev[1]
+        if not r.get("dkLink") and not r.get("fdLink"):
+            eid = game_event.get(r.get("game"))
+            if eid:
+                missing.setdefault(eid, []).append(r)
+    calls = 0
+    for eid, ev_rows in missing.items():
+        if not budget_ok(date_str, 1):
+            print(f"BET_LINKS: budget guard stopped fetch for event "
+                  f"{eid}; {len(ev_rows)} row(s) stay link-less")
+            break
+        try:
+            links = best_line_links(eid, counter)
+        except RuntimeError as exc:
+            print(f"BET_LINKS: fetch failed for event {eid}: {exc}")
+            continue
+        calls += 1
+        for r in ev_rows:
+            mk = market_key.get(r.get("market"))
+            if not mk:
+                continue
+            try:
+                pt = float(r.get("line"))
+            except (TypeError, ValueError):
+                continue
+            dk = links.get((r.get("player"), mk, pt, r.get("side"),
+                            "draftkings"))
+            fd = links.get((r.get("player"), mk, pt, r.get("side"),
+                            "fanduel"))
+            if dk:
+                r["dkLink"] = dk
+            if fd:
+                r["fdLink"] = fd
+    if calls:
+        _log_calls(date_str, calls,
+                   note=f"bet links: {calls} event(s)")
+    with_link = sum(1 for r in rows
+                    if r.get("dkLink") or r.get("fdLink"))
+    return calls, with_link
+
+
 def build(now_et):
     """One refresh. Returns (status, calls)."""
     date_str = now_et.strftime("%Y-%m-%d")
@@ -588,6 +695,8 @@ def build(now_et):
     # (5) new flaggedToday = old union kept qualifying keys.
     _apply_one_side(slim_rows, old_flagged, date_str)
     new_flagged = _apply_flips(slim_rows, old_flagged, date_str)
+    link_calls, rows_with_link = _attach_bet_links(
+        slim_rows, events, counter, date_str, now_et)
 
     out = {
         "generatedAt": datetime.now(timezone.utc).strftime(
@@ -610,7 +719,8 @@ def build(now_et):
           f"prop_rows={len(prop_rows)} board_rows={len(dash_rows)} "
           f"flips={sum(1 for r in slim_rows if r.get('flip'))} "
           f"suppressed={sum(1 for r in slim_rows if r.get('suppressed'))} "
-          f"flagged_today={len(new_flagged)}")
+          f"flagged_today={len(new_flagged)} "
+          f"link_calls={link_calls} rows_with_link={rows_with_link}")
     return "LIVE", counter[0]
 
 

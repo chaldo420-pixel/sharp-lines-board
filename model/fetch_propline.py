@@ -218,6 +218,57 @@ def _odds_for_event(event_id, counter, use_filter=True):
         raise
 
 
+def best_line_links(event_id, counter):
+    """bet_link per main prop line for one event, DraftKings/FanDuel.
+
+    Calls /best-line?includeLinks=true (1 PropLine call). The
+    response's prices are redacted (null) on the free tier, but
+    bet_link is populated for DK/FD — verified live Dec 1 2026:
+    100/100 main-line rows for each book on a 4-market call.
+    Returns a dict keyed by
+    (player, market_key, point, side, book) -> bet_link, where
+    side is "Over"/"Under" and book is "draftkings"/"fanduel".
+    Only main lines (point set, Over/Under sides) are kept;
+    milestone/alt lines are dropped. Raises RuntimeError on
+    HTTP errors, like _get_json.
+    """
+    data = _get_json(
+        f"/sports/{SPORT}/events/{event_id}/best-line",
+        {"markets": ",".join(PROP_MARKETS), "includeLinks": "true"},
+        counter)
+    links = {}
+    for ln in (data.get("lines") or []):
+        if not isinstance(ln, dict):
+            continue
+        point = ln.get("point")
+        if point is None:
+            continue
+        mk = ln.get("market_key")
+        player = ln.get("description")
+        if not mk or not player:
+            continue
+        try:
+            point = float(point)
+        except (TypeError, ValueError):
+            continue
+        sides = ln.get("sides") or {}
+        for side_name, side in sides.items():
+            if side_name not in ("Over", "Under"):
+                continue
+            if not isinstance(side, dict):
+                continue
+            for row in side.get("all_prices") or []:
+                if not isinstance(row, dict):
+                    continue
+                book = str(row.get("book") or "").lower()
+                if book not in ("draftkings", "fanduel"):
+                    continue
+                bl = row.get("bet_link")
+                if bl:
+                    links[(player, mk, point, side_name, book)] = bl
+    return links
+
+
 def _book_title(bk):
     return bk.get("title") or BOOK_DISPLAY.get(
         str(bk.get("key", "")).lower(), str(bk.get("key", "")))

@@ -168,6 +168,8 @@
   .cell.best .cell-label { color: var(--accent); }
   .cell .cell-odds { font-family: "Archivo", system-ui, sans-serif; font-weight: 700; font-size: 18px; margin-top: 2px; }
   .cell .cell-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .bet-link { margin-top: 6px; }
+  .bet-link a { display: inline-block; padding: 5px 10px; border-radius: 8px; background: var(--accent); color: #0b120e; font-size: 13px; font-weight: 700; text-decoration: none; }
 
   .hitrate { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--accent); }
   .hitrate span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--dim); }
@@ -477,7 +479,7 @@ function evBadgeHtml(ev, big) {
   return '<div class="ev-badge ' + cls + (big ? " big" : "") + '">' + fmtPct(n) + "</div>";
 }
 
-function bookCellHtml(book, odds, ev, isBest) {
+function bookCellHtml(book, odds, ev, isBest, link) {
   var label = book + (isBest ? " \u2605 best" : "");
   var sub;
   if (odds === null || odds === undefined) {
@@ -487,10 +489,12 @@ function bookCellHtml(book, odds, ev, isBest) {
     sub = (imp === null ? "\u2014" : imp.toFixed(1) + "% implied") + " \u00b7 EV " +
       (ev === null || ev === undefined ? "\u2014" : fmtPct(ev));
   }
+  var bet = link ? '<div class="bet-link"><a href="' + link +
+    '" target="_blank" rel="noopener">Bet on ' + book + " \u2197</a></div>" : "";
   return '<div class="cell' + (isBest ? " best" : "") + '">' +
     '<div class="cell-label">' + label + "</div>" +
     '<div class="cell-odds">' + fmtAmerican(odds) + "</div>" +
-    '<div class="cell-sub">' + sub + "</div></div>";
+    '<div class="cell-sub">' + sub + "</div>" + bet + "</div>";
 }
 
 function fairCellHtml(r) {
@@ -514,8 +518,8 @@ function playCardHtml(r, featured) {
   var badge = '<div class="ev-wrap">' + evBadgeHtml(r.bestEv, featured) +
     '<div class="ev-caption">best EV \u00b7 ' + (r.bestBook || "\u2014") + "</div></div>";
   var grid = '<div class="price-grid">' +
-    bookCellHtml("DraftKings", r.dk, r.dkEv, r.bestBook === "DraftKings") +
-    bookCellHtml("FanDuel", r.fd, r.fdEv, r.bestBook === "FanDuel") +
+    bookCellHtml("DraftKings", r.dk, r.dkEv, r.bestBook === "DraftKings", r.dkLink) +
+    bookCellHtml("FanDuel", r.fd, r.fdEv, r.bestBook === "FanDuel", r.fdLink) +
     fairCellHtml(r) + "</div>";
   var hit = hitRateHtml(r);
   if (hit && r.kind === "prop") {
@@ -625,8 +629,9 @@ function render() {
           var bookShort = a.book === "DraftKings" ? "DK" : (a.book === "FanDuel" ? "FD" : (a.book || ""));
           var odds = (a.odds === null || a.odds === undefined) ? "n/a" : ((a.odds > 0 ? "+" : "") + a.odds);
           var sub = bookShort + " " + odds + " &middot; Est. hit rate " + fairProbPct(a.fairProb) + (a.crossed ? " &middot; crossed into slice" : "");
+          var bet = a.betLink ? '<div class="bet-link"><a href="' + a.betLink + '" target="_blank" rel="noopener">Bet on ' + (a.book || "book") + " \u2197</a></div>" : "";
           html += '<article class="play"><div class="play-top"><div class="left"><h3>' + a.game + " &mdash; " + desc + "</h3>" +
-            '<div class="play-sub">' + sub + "</div></div>" +
+            '<div class="play-sub">' + sub + "</div>" + bet + "</div>" +
             '<div class="ev-wrap">' + evBadgeHtml(a.bestEv, false) +
             '<div class="ev-caption">best EV &middot; ' + bookShort + "</div></div></div>" +
             (a.flip ? '<div class="flip-pill">' + a.flip + "</div>" : "") + "</article>";

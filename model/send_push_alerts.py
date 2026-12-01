@@ -170,6 +170,8 @@ def alert_record(r, crossed=False, note=None):
     tapping a push can show exactly that push's lines."""
     book = r.get("bestBook") or ""
     odds = r["dk"] if book == "DraftKings" else r["fd"]
+    bet_link = (r.get("dkLink") if book == "DraftKings"
+                else r.get("fdLink"))
     return {
         "game": r["game"],
         "kind": r["kind"],
@@ -183,6 +185,7 @@ def alert_record(r, crossed=False, note=None):
         "fairProb": r.get("fairProb"),
         "crossed": bool(crossed),
         "flip": note,
+        "betLink": bet_link,
     }
 
 

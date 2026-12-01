@@ -2,8 +2,11 @@
 """Slim a getDashboard payload into the public shared-board board.json.
 
 Usage: slim_board.py <getDashboard-output.json> <board.json-out>
-Only the fields the public page needs are kept. No API keys, no links.
-Anchor strings are parsed into a plain book list.
+Only the fields the public page needs are kept. No API keys.
+Bet links (dkLink/fdLink) are public sportsbook deep links
+(PropLine /best-line bet_link), included on flagged rows so the
+board can link straight to the bet. Anchor strings are parsed
+into a plain book list.
 """
 import json, re, sys
 from datetime import datetime, timezone
