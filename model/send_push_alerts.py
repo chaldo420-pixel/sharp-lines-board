@@ -6,6 +6,20 @@ PREVIOUS board.json (saved to /tmp/board_prev.json before the build ran)
 against the NEW board.json, and sends ONE OneSignal push notification with
 the new placeable-slice lines, or sends nothing when there are none.
 
+Two phases, because the push must go out AFTER the new board is
+deployed — otherwise tapping it opens the stale board for ~30s:
+  --prepare-only <prev> <new> <payload.json>
+      Compute the alerts, write recentPushes + pushedToday into
+      board.json, and write the push payload. No send. Runs right
+      after build_board.py, before the commit/deploy steps.
+  --send-only <payload.json>
+      Send the payload written by --prepare-only. Runs after the
+      deploy step, so the board (with this push's batch) is already
+      live when the push arrives.
+  <prev> <new> (no flags)
+      Both phases back to back (handy for tests); the payload goes
+      to /tmp/push_payload.json.
+
 Placeable slice: fairProb >= 0.55 AND bestEv >= 5.0 (same rule as the chat
 watcher, run_watcher.py). Alert kinds mirror the watcher:
   - first-flag: lineKey in new flaggedToday but not in old flaggedToday,
@@ -308,13 +322,14 @@ def send_push(app_id, api_key, alerts, batch_id):
     return payload
 
 
-def main(argv):
-    if len(argv) != 3:
-        print("usage: send_push_alerts.py <prev_board.json> <new_board.json>",
-              file=sys.stderr)
-        return 2
-    prev_path, new_path = argv[1], argv[2]
-
+def prepare(prev_path, new_path, payload_path):
+    """Phase 1 — runs BEFORE the board is committed/deployed. Computes
+    the alerts for this refresh, writes recentPushes + pushedToday
+    into board.json, and writes the push payload for the send step.
+    Returns 0, or 1 if the new board is unreadable. Never sends.
+    Note: pushedToday is recorded here, optimistically — if the later
+    send fails, those lines will not re-push (the chat watcher is the
+    safety net for them, and it alerts independently)."""
     try:
         new = load_board(new_path)
     except (OSError, ValueError) as e:
@@ -350,15 +365,52 @@ def main(argv):
 
     alerts, records, pushed_keys, stats = compute_alerts(prev, new, today)
     print(json.dumps(stats))
+    if alerts:
+        batches = (batches + [{"id": batch_id, "time": batch_time,
+                               "alerts": records}])[-10:]
+        # A re-run of the same refresh must not duplicate the batch:
+        # drop any earlier batch with this id (keep the newest).
+        seen_ids = set()
+        deduped = []
+        for b in reversed(batches):
+            if b["id"] in seen_ids:
+                continue
+            seen_ids.add(b["id"])
+            deduped.append(b)
+        batches = list(reversed(deduped))[-10:]
+        pushed = pushed + pushed_keys
+    save_board_with_pushes(new_path, new, batches, pushed)
+    with open(payload_path, "w", encoding="utf-8") as f:
+        json.dump({"batch_id": batch_id if alerts else None,
+                   "alerts": alerts}, f)
     if not alerts:
-        save_board_with_pushes(new_path, new, batches, pushed)
+        print("NO_NEW_SLICE_LINES — nothing to push.")
+    else:
+        print(f"PREPARED: {len(alerts)} line(s) for batch {batch_id}.")
+    return 0
+
+
+def send_payload(payload_path):
+    """Phase 2 — runs AFTER the board is deployed, so a tap opens the
+    fresh board (with this push's batch already in it). Sends the
+    payload written by prepare(). Returns 0 (sent or nothing to send)
+    or 1 on failure."""
+    try:
+        with open(payload_path, encoding="utf-8") as f:
+            payload = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: cannot read push payload {payload_path}: {e}",
+              file=sys.stderr)
+        return 1
+    alerts = payload.get("alerts") or []
+    batch_id = payload.get("batch_id") or ""
+    if not alerts:
         print("NO_NEW_SLICE_LINES — nothing to push.")
         return 0
 
     app_id = os.environ.get("ONESIGNAL_APP_ID")
     api_key = os.environ.get("ONESIGNAL_API_KEY")
     if not app_id or not api_key:
-        save_board_with_pushes(new_path, new, batches, pushed)
         print("SKIP: ONESIGNAL_APP_ID / ONESIGNAL_API_KEY not set — "
               "push not configured yet. Lines that would have pushed:",
               file=sys.stderr)
@@ -370,38 +422,47 @@ def main(argv):
         result = send_push(app_id, api_key, alerts, batch_id)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
-        save_board_with_pushes(new_path, new, batches, pushed)
         print(f"ERROR: OneSignal HTTP {e.code}: {detail}", file=sys.stderr)
         return 1
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        save_board_with_pushes(new_path, new, batches, pushed)
         print(f"ERROR: OneSignal request failed: {e}", file=sys.stderr)
         return 1
 
     notif_id = result.get("id")
     if not notif_id:
         # HTTP 200 but no id = no valid subscriptions in the audience.
-        save_board_with_pushes(new_path, new, batches, pushed)
         print(f"WARN: OneSignal returned no notification id "
               f"(likely zero subscribers): {result}", file=sys.stderr)
         return 1
-    batches = (batches + [{"id": batch_id, "time": batch_time,
-                           "alerts": records}])[-10:]
-    # A re-run of the same refresh must not duplicate the batch: drop
-    # any earlier batch with this id (keep the newest), then cap at 10.
-    seen_ids = set()
-    deduped = []
-    for b in reversed(batches):
-        if b["id"] in seen_ids:
-            continue
-        seen_ids.add(b["id"])
-        deduped.append(b)
-    batches = list(reversed(deduped))[-10:]
-    pushed = pushed + pushed_keys
-    save_board_with_pushes(new_path, new, batches, pushed)
     print(f"PUSH_SENT: notification {notif_id}, {len(alerts)} line(s), "
           f"recipients={result.get('recipients')}")
     return 0
+
+
+def main(argv):
+    args = argv[1:]
+    if args and args[0] == "--prepare-only":
+        if len(args) != 4:
+            print("usage: send_push_alerts.py --prepare-only "
+                  "<prev_board.json> <new_board.json> <payload.json>",
+                  file=sys.stderr)
+            return 2
+        return prepare(args[1], args[2], args[3])
+    if args and args[0] == "--send-only":
+        if len(args) != 2:
+            print("usage: send_push_alerts.py --send-only <payload.json>",
+                  file=sys.stderr)
+            return 2
+        return send_payload(args[1])
+    if len(args) != 2:
+        print("usage: send_push_alerts.py <prev_board.json> "
+              "<new_board.json>",
+              file=sys.stderr)
+        return 2
+    rc = prepare(args[0], args[1], "/tmp/push_payload.json")
+    if rc != 0:
+        return rc
+    return send_payload("/tmp/push_payload.json")
 
 
 if __name__ == "__main__":
