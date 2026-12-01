@@ -761,7 +761,12 @@ async function tryUnlock() {
   try {
     var hash = await sha256Hex(pin);
     if (hash === PIN_HASH) {
-      try { sessionStorage.setItem("sl-unlocked", "1"); } catch (e) {}
+      // Remember the unlock across app restarts (localStorage, not
+      // sessionStorage, which the app clears on close). Only the
+      // PIN's hash is stored, never the PIN itself — and if the PIN
+      // ever changes, the stored hash no longer matches PIN_HASH, so
+      // everyone gets asked again.
+      try { localStorage.setItem("sl-unlocked", hash); } catch (e) {}
       unlock();
     } else {
       $("pinError").textContent = "Wrong PIN, try again";
@@ -797,7 +802,7 @@ saveBtn.addEventListener("click", function () {
 
 (function init() {
   try {
-    if (sessionStorage.getItem("sl-unlocked") === "1") { unlock(); return; }
+    if (localStorage.getItem("sl-unlocked") === PIN_HASH) { unlock(); return; }
   } catch (e) {}
   $("pin").focus();
 })();
