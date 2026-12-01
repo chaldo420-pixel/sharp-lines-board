@@ -237,7 +237,7 @@ def send_push(app_id, api_key, alerts):
     n = len(alerts)
     body = {
         "app_id": app_id,
-        "included_segments": ["Subscribed Users"],
+        "included_segments": ["Active Subscriptions"],
         "headings": {"en": f"Sharp Lines: {n} new placeable line"
                            f"{'s' if n != 1 else ''}"},
         "contents": {"en": "\n\n".join(alerts)},
