@@ -61,12 +61,9 @@ jobs:
           PROPLINE_API_KEY: ${{ secrets.PROPLINE_API_KEY }}
         run: python3 model/build_board.py
 
-      - name: Send OneSignal push alerts
+      - name: Prepare OneSignal push alerts
         continue-on-error: true
-        env:
-          ONESIGNAL_APP_ID: 8889fd91-f7d9-49f9-be69-f983553a2c9c
-          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
-        run: python3 model/send_push_alerts.py /tmp/board_prev.json board.json
+        run: python3 model/send_push_alerts.py --prepare-only /tmp/board_prev.json board.json /tmp/push_payload.json
 
       - name: Commit updated board and call log
         run: |
@@ -88,3 +85,10 @@ jobs:
           publish_dir: ./_site
           publish_branch: gh-pages
           commit_message: "Deploy board snapshot ${{ github.sha }}"
+
+      - name: Send OneSignal push alerts
+        continue-on-error: true
+        env:
+          ONESIGNAL_APP_ID: 8889fd91-f7d9-49f9-be69-f983553a2c9c
+          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
+        run: python3 model/send_push_alerts.py --send-only /tmp/push_payload.json
