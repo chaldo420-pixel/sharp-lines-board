@@ -177,6 +177,13 @@
 
   /* --- kind tabs --- */
   .tabs { margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  /* --- rest filter dropdowns (Dec 2 2026): type + game + prop kind --- */
+  .filter-row { margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .filter-row select {
+    border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 600;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    font-family: inherit; cursor: pointer; max-width: 100%;
+  }
   /* --- sport tabs (NBA | NHL, Dec 2 2026) --- */
   .sport-tabs { margin-top: 12px; }
   .sport-tabs .tab { font-size: 15px; padding: 8px 18px; }
@@ -334,7 +341,16 @@
   </div>
   <div class="plays" id="plays"></div>
 
-  <div class="tabs" id="tabs" role="tablist" aria-label="Filter lines"></div>
+  <div class="filter-row" id="filterRow">
+    <select id="typeSelect" aria-label="Filter by type">
+      <option value="all">All</option>
+      <option value="game">Game lines</option>
+      <option value="props">Props &mdash; straight main O/U</option>
+      <option value="flagged">Flagged</option>
+    </select>
+    <select id="gameSelect" aria-label="Filter by game"></select>
+    <select id="propKindSelect" aria-label="Filter by prop kind" class="hidden"></select>
+  </div>
 
   <div id="restSection">
     <div class="section-head">
@@ -415,12 +431,6 @@ var SHORT_NAMES = {
   "New York Knicks": "Knicks", "Minnesota Timberwolves": "Timberwolves",
   "LA Clippers": "Clippers", "San Antonio Spurs": "Spurs"
 };
-var TABS = [
-  { id: "all", label: "All" },
-  { id: "game", label: "Game lines" },
-  { id: "props", label: "Props \u2014 straight main O/U" },
-  { id: "flagged", label: "Flagged" }
-];
 var SPORT_TABS = [
   { id: "nba", label: "NBA" },
   { id: "nhl", label: "NHL" }
@@ -429,6 +439,8 @@ var SPORT_TABS = [
 var data = null;
 var activeGame = "all";
 var activeTab = "all";
+var activePropKind = "all";
+var activeRestGame = "all";
 var activeSport = "nba";
 var threshold = 2.0;
 var refreshTimer = null;
@@ -788,9 +800,11 @@ function fairCellHtml(r) {
     '<div class="cell-sub">' + sub + "</div></div>";
 }
 
+// Hit rate shows whenever a fair price exists — including negative-EV
+// rows (Dec 2 2026, George: "show the hit rate for all bets even
+// the negative ev ones"). Only a missing fairProb hides it.
 function hitRateHtml(r) {
-  if (r.bestEv === null || r.bestEv === undefined || Number(r.bestEv) <= 0 ||
-      r.fairProb === null || r.fairProb === undefined) return "";
+  if (r.fairProb === null || r.fairProb === undefined) return "";
   return '<div class="hitrate">Est. hit rate ' + fairProbPct(r.fairProb) + "</div>";
 }
 
@@ -831,8 +845,7 @@ function boardRowHtml(r) {
   var anchor = '<div class="row-anchor">Anchor: ' + anchorLabel(r) +
     (r.kind === "prop" && r.anchor && r.anchor[0] !== "none" ? " \u2014 consensus fair price, excludes DraftKings &amp; FanDuel" : "") + "</div>";
   var hit = "";
-  if (r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) > 0 &&
-      r.fairProb !== null && r.fairProb !== undefined) {
+  if (r.fairProb !== null && r.fairProb !== undefined) {
     hit = '<div class="row-hit">Est. hit rate ' + fairProbPct(r.fairProb) + "</div>";
   }
   return '<article class="row"><div class="left"><div class="row-title">' + rowTitle(r) + "</div>" +
@@ -904,6 +917,8 @@ function render() {
         if (activeSport === t.id) return;
         activeSport = t.id;
         activeGame = "all"; // games differ per sport
+        activeRestGame = "all"; // games differ per sport
+        activePropKind = "all"; // markets differ per sport
         try { localStorage.setItem("sl-sport", activeSport); } catch (e) {}
         render();
       });
@@ -970,42 +985,95 @@ function render() {
   chip("All games", "all");
   games.forEach(function (g) { chip(shortGame(g), g); });
 
-  var filtered = activeGame === "all" ? rows : rows.filter(function (r) { return r.game === activeGame; });
-  var comparable = filtered.filter(isComparable);
-  var flagged = filtered.filter(function (r) { return r.flag === "line-differs"; });
+  // Plays and Rest have INDEPENDENT game filters (Dec 2 2026):
+  // the top chips (activeGame) filter the +EV plays and the alerts
+  // count; the Rest dropdown (activeRestGame) filters Rest and the
+  // flagged view. Neither touches the other — no scrolling to the
+  // top to filter Rest, and no compounding. Both lists are built
+  // from ALL rows first, so they stay disjoint under either filter.
+  var comparable = rows.filter(isComparable);
+  var flaggedAll = rows.filter(function (r) { return r.flag === "line-differs"; });
+  var playsAll = sortRows(comparable.filter(function (r) {
+    return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
+  }));
+  var plays = activeGame === "all" ? playsAll : playsAll.filter(function (r) { return r.game === activeGame; });
 
-  // +EV plays (game chip only — tabs sit below the plays).
+  // +EV plays (top game chips only).
   // Same sharp-anchor rule as the alerts: a play must clear the
   // threshold AND be sharp-anchored (2+ books, at least 1 sharp),
   // so single-book and soft-only rows never look like plays.
-  var plays = sortRows(comparable.filter(function (r) {
-    return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
-  }));
   $("thresholdNote").textContent = "+" + Number(threshold).toFixed(1) + "%";
   $("plays").innerHTML = plays.length
     ? plays.map(function (r, i) { return playCardHtml(r, i === 0); }).join("")
     : '<div class="empty">Nothing clears +' + Number(threshold).toFixed(1) + "% in this view right now\u2026</div>";
 
-  // kind tabs
-  var tabs = $("tabs");
-  tabs.innerHTML = "";
-  TABS.forEach(function (t) {
-    var b = document.createElement("button");
-    b.className = "tab" + (activeTab === t.id ? " active" : "");
-    b.textContent = t.label;
-    b.setAttribute("role", "tab");
-    b.addEventListener("click", function () { activeTab = t.id; render(); });
-    tabs.appendChild(b);
-  });
+  // Rest base: the full comparable set minus the full plays list,
+  // then the Rest section's own game filter. The flagged view is
+  // the same line-differs rows under the same Rest game filter.
+  if (activeRestGame !== "all" && games.indexOf(activeRestGame) === -1) activeRestGame = "all";
+  var restBase = comparable.filter(function (r) { return playsAll.indexOf(r) === -1; });
+  if (activeRestGame !== "all") restBase = restBase.filter(function (r) { return r.game === activeRestGame; });
+  var flagged = activeRestGame === "all" ? flaggedAll : flaggedAll.filter(function (r) { return r.game === activeRestGame; });
+
+  // Rest filters (Dec 2 2026): type + game + prop kind as dropdowns.
+  // typeSelect mirrors the old kind pills exactly (same activeTab
+  // state and behavior). gameSelect sets activeRestGame only — the
+  // Rest section's own game filter, independent of the top chips.
+  // propKindSelect shows only for Props and filters Rest rows by
+  // market; it resets when the type or the sport changes.
+  var typeSel = $("typeSelect");
+  if (typeSel) {
+    typeSel.value = activeTab;
+    typeSel.onchange = function () {
+      activeTab = typeSel.value;
+      if (activeTab !== "props") activePropKind = "all";
+      render();
+    };
+  }
+  var gameSel = $("gameSelect");
+  if (gameSel) {
+    gameSel.innerHTML = "";
+    var optAll = document.createElement("option");
+    optAll.value = "all"; optAll.textContent = "All games";
+    gameSel.appendChild(optAll);
+    games.forEach(function (g) {
+      var o = document.createElement("option");
+      o.value = g; o.textContent = shortGame(g);
+      gameSel.appendChild(o);
+    });
+    gameSel.value = activeRestGame;
+    gameSel.onchange = function () { activeRestGame = gameSel.value; render(); };
+  }
+  var pkSel = $("propKindSelect");
+  if (pkSel) {
+    if (activeTab === "props") {
+      pkSel.classList.remove("hidden");
+      var kinds = [];
+      restBase.forEach(function (r) {
+        if (r.kind === "prop" && r.market && kinds.indexOf(r.market) === -1) kinds.push(r.market);
+      });
+      if (activePropKind !== "all" && kinds.indexOf(activePropKind) === -1) activePropKind = "all";
+      pkSel.innerHTML = "";
+      var pkAll = document.createElement("option");
+      pkAll.value = "all"; pkAll.textContent = "All props";
+      pkSel.appendChild(pkAll);
+      kinds.forEach(function (k) {
+        var o = document.createElement("option");
+        o.value = k; o.textContent = k;
+        pkSel.appendChild(o);
+      });
+      pkSel.value = activePropKind;
+      pkSel.onchange = function () { activePropKind = pkSel.value; render(); };
+    } else {
+      pkSel.classList.add("hidden");
+    }
+  }
 
   // rest of the board
-  var rest = comparable.filter(function (r) {
-    // A suppressed row is not a +EV play, so it shows here as a
-    // regular row with its EV visible (one-side rule, Nov 21 2026).
-    return r.suppressed || !(r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold);
-  });
+  var rest = restBase;
   if (activeTab === "game") rest = rest.filter(function (r) { return r.kind === "game"; });
   if (activeTab === "props") rest = rest.filter(function (r) { return r.kind === "prop"; });
+  if (activeTab === "props" && activePropKind !== "all") rest = rest.filter(function (r) { return r.market === activePropKind; });
   rest = sortRows(rest);
   var restSection = $("restSection");
   if (activeTab === "flagged") {
@@ -1031,10 +1099,9 @@ function render() {
     $("flagged").innerHTML = flagged.map(flaggedRowHtml).join("");
   }
 
-  // alerts count
-  var alertable = comparable.filter(function (r) {
-    return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
-  }).length;
+  // alerts count — follows the top chips (activeGame), as today:
+  // it counts exactly the plays shown above.
+  var alertable = plays.length;
   $("alertsCount").textContent = alertable + " line" + (alertable === 1 ? "" : "s") +
     " clear" + (alertable === 1 ? "s" : "") + " +" + Number(threshold).toFixed(1) + "% right now.";
   $("thresholdInput").value = threshold;
