@@ -118,6 +118,20 @@ def _anchor_weight(name):
 # in the feed (realized CLV 1.10, highest avgClv of any major book).
 EXCLUDED_BOOKS = ("draftkings", "dk", "fanduel", "fd", "bovada")
 
+# Broken-quote guard (Dec 2 2026, George approved — Isaiah Stewart
+# Rebounds Over 4.5 pushed a fake +41% EV because ProphetX's Over
+# price was -10000 against Under -140: the two sides implied 157%,
+# impossible for a real two-way price. A book whose two-sided
+# implied total falls outside [0.95, 1.20] — a real two-way price
+# carries ~4-10% vig, total ~1.04-1.10 — or whose price is absurd
+# (|odds| >= 5000) is dropped from the anchor entirely, so one
+# dead quote can never set the fair price. The same |odds| bound
+# applies to the checked books' prices in compare_prop: an absurd
+# DK/FD price never produces an EV.
+MAX_ANCHOR_OVERROUND = 1.20
+MIN_ANCHOR_OVERROUND = 0.95
+MAX_SANE_AMERICAN_ODDS = 5000
+
 # Soft books that are FALLBACK-ONLY in the anchor (Nov 20 2026,
 # George: "do what you think is best"). They are excluded
 # whenever 2+ sharp books price the line, and used only to reach
@@ -183,8 +197,17 @@ def consensus_fair_prob(book_prices, method="multiplicative",
         try:
             qo = implied_prob(over_am)
             qu = implied_prob(under_am)
+            # Broken-quote guard (Dec 2 2026): drop the book when
+            # its two sides imply an impossible total, or either
+            # price is absurd — a dead quote, not a market.
+            overround = qo + qu
+            if (overround > MAX_ANCHOR_OVERROUND
+                    or overround < MIN_ANCHOR_OVERROUND
+                    or abs(float(over_am)) >= MAX_SANE_AMERICAN_ODDS
+                    or abs(float(under_am)) >= MAX_SANE_AMERICAN_ODDS):
+                continue
             fo, _fu = no_vig([qo, qu], method=method)
-        except (ValueError, ZeroDivisionError):
+        except (ValueError, ZeroDivisionError, TypeError):
             continue
         candidates.append((name, fo))
     candidates.sort(key=lambda c: _ANCHOR_ORDER.get(c[0].lower(), 99))
@@ -319,19 +342,27 @@ def compare_prop(game: str, player: str, market: str, side: str,
         }
 
     fair_side = fair_over if side.lower() == "over" else 1.0 - fair_over
-    dk_dec = american_to_decimal(draftkings_american)
-    ev = ev_pct(draftkings_american, fair_side)
-    kelly_full = kelly_stake(bankroll, fair_side, draftkings_american,
-                             fraction=1.0)
-    kelly_quarter = kelly_stake(bankroll, fair_side, draftkings_american,
-                                fraction=0.25)
+    # Broken-quote guard on the checked books' prices (Dec 2 2026):
+    # an absurd DK price (|odds| >= 5000) is a dead quote, not an
+    # edge — never compute an EV off it. The other book's EV still
+    # counts (build_board._best_book handles a None EV).
+    if (draftkings_american is None
+            or abs(float(draftkings_american)) >= MAX_SANE_AMERICAN_ODDS):
+        dk_dec = ev = kelly_full = kelly_quarter = None
+    else:
+        dk_dec = american_to_decimal(draftkings_american)
+        ev = ev_pct(draftkings_american, fair_side)
+        kelly_full = kelly_stake(bankroll, fair_side, draftkings_american,
+                                 fraction=1.0)
+        kelly_quarter = kelly_stake(bankroll, fair_side, draftkings_american,
+                                    fraction=0.25)
     # "+EV >=2%" is reserved for sharp anchors only. A soft or
     # single-book consensus may show a positive EV on the board,
     # but it is labelled with its anchor and never alerted.
     sharp_anchor = flag in ("sharp anchor", "thin sharp anchor")
-    if sharp_anchor and ev >= 2.0:
+    if ev is not None and sharp_anchor and ev >= 2.0:
         flag_out = "+EV >=2%"
-    elif ev > 0:
+    elif ev is not None and ev > 0:
         flag_out = "+EV" if sharp_anchor else f"+EV ({flag})"
     else:
         flag_out = "no edge" if sharp_anchor else flag
@@ -343,11 +374,12 @@ def compare_prop(game: str, player: str, market: str, side: str,
     fd_implied = None
     if fanduel_american is not None and fanduel_american != "":
         fd_am = float(fanduel_american)
-        fd_dec = american_to_decimal(fd_am)
-        fd_implied = 1.0 / fd_dec
-        fd_ev = ev_pct(fd_am, fair_side)
-        fd_flag = ("+EV >=2%" if fd_ev >= 2.0 and sharp_anchor
-                   else ("+EV" if fd_ev > 0 else "no edge"))
+        if abs(fd_am) < MAX_SANE_AMERICAN_ODDS:
+            fd_dec = american_to_decimal(fd_am)
+            fd_implied = 1.0 / fd_dec
+            fd_ev = ev_pct(fd_am, fair_side)
+            fd_flag = ("+EV >=2%" if fd_ev >= 2.0 and sharp_anchor
+                       else ("+EV" if fd_ev > 0 else "no edge"))
 
     return {
         "game": game,
@@ -356,8 +388,9 @@ def compare_prop(game: str, player: str, market: str, side: str,
         "side": side,
         "line": line,
         "draftkings_american": draftkings_american,
-        "draftkings_decimal": round(dk_dec, 3),
-        "draftkings_implied_prob": round(1.0 / dk_dec, 4),
+        "draftkings_decimal": None if dk_dec is None else round(dk_dec, 3),
+        "draftkings_implied_prob": (None if dk_dec is None
+                                    else round(1.0 / dk_dec, 4)),
         "anchor": anchor,
         "anchor_books": ", ".join(anchor_books),
         "anchor_display": anchor_display,
@@ -365,9 +398,11 @@ def compare_prop(game: str, player: str, market: str, side: str,
         "fair_decimal": round(fair_price_from_prob(fair_side), 3),
         "fair_american": round(decimal_to_american(
             fair_price_from_prob(fair_side)), 0),
-        "ev_pct": round(ev, 2),
-        "kelly_full_stake": round(kelly_full, 2),
-        "kelly_quarter_stake": round(kelly_quarter, 2),
+        "ev_pct": None if ev is None else round(ev, 2),
+        "kelly_full_stake": (None if kelly_full is None
+                             else round(kelly_full, 2)),
+        "kelly_quarter_stake": (None if kelly_quarter is None
+                                else round(kelly_quarter, 2)),
         "flag": flag_out,
         "fanduel_american": ("" if fanduel_american in (None, "")
                             else float(fanduel_american)),

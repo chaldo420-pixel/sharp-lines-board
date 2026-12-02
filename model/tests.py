@@ -411,6 +411,82 @@ class TestProps(unittest.TestCase):
         self.assertIn("+EV", r["fanduel_flag"])
         self.assertLess(r["ev_pct"], 0)
 
+    def test_broken_quote_dropped_from_anchor(self):
+        # Regression (Dec 2 2026): Isaiah Stewart Rebounds Over
+        # 4.5 pushed a fake +41% EV because ProphetX posted Over
+        # -10000 vs Under -140 — sides implying 157%, a dead
+        # quote, not a market. ProphetX must be dropped from the
+        # anchor entirely; only Fanatics (120/-165, no-vig
+        # ~42.2%) remains, a single-book anchor that never
+        # alerts.
+        books = {"ProphetX": (-10000, -140),
+                 "Fanatics": (120, -165)}
+        fair, n, anchor_books, flag, _display = consensus_fair_prob(books)
+        self.assertNotIn("ProphetX", anchor_books)
+        self.assertEqual(n, 1)
+        self.assertEqual(anchor_books, ["Fanatics"])
+        self.assertEqual(flag, "single-book anchor — do not alert")
+        self.assertAlmostEqual(fair, 0.422, delta=0.01)
+
+    def test_stewart_line_never_flags(self):
+        # The full Stewart row, as flagged Dec 2: DK +112, FD
+        # +124, anchor ProphetX-broken + Fanatics-sane. With the
+        # guard the fair Over is ~42.2%, both books are negative
+        # EV, and the row never alerts.
+        r = compare_prop(
+            "Memphis Grizzlies @ Detroit Pistons", "Isaiah Stewart",
+            "Rebounds", "Over", 4.5, 112,
+            book_prices={"ProphetX": (-10000, -140),
+                         "Fanatics": (120, -165)},
+            fanduel_american=124)
+        self.assertAlmostEqual(r["fair_prob"], 0.422, delta=0.01)
+        self.assertLess(r["ev_pct"], 0)
+        self.assertLess(r["fanduel_ev_pct"], 0)
+        self.assertEqual(r["flag"], "single-book anchor — do not alert")
+        self.assertFalse(new_alerts([r], {})[0])
+
+    def test_absurd_checked_book_price_never_evs(self):
+        # A dead quote on a checked book must never produce an
+        # EV: DK +10000 gives ev_pct None (flag "no edge"), FD
+        # +10000 gives fanduel_ev_pct None. The other book's EV
+        # still counts.
+        anchor = {"Kalshi": (-110, -110), "Novig": (-110, -110)}
+        r = compare_prop("G", "X", "Points", "Over", 11.5, 10000,
+                         book_prices=anchor, fanduel_american=130)
+        self.assertIsNone(r["ev_pct"])
+        self.assertIsNone(r["draftkings_decimal"])
+        self.assertEqual(r["flag"], "no edge")
+        self.assertAlmostEqual(r["fanduel_ev_pct"], 15.0, delta=2.0)
+        r = compare_prop("G", "X", "Points", "Over", 11.5, -110,
+                         book_prices=anchor, fanduel_american=10000)
+        self.assertIsNone(r["fanduel_ev_pct"])
+        self.assertIsNone(r["fanduel_flag"])
+        self.assertLess(r["ev_pct"], 0)
+
+    def test_overround_bounds(self):
+        # Normal vig (~1.04-1.10 total) stays in the anchor; a
+        # 50% overround (-300/-300, total 1.50) is dropped, and a
+        # sub-1.0 total (+10000/-110, total ~0.53) is dropped too
+        # — a real book never offers both sides below 100%.
+        # An absurd price with a normal-looking total (-10000 /
+        # +10000, total exactly 1.0) is caught by the |odds| bound.
+        sane = {"Kalshi": (-120, -120), "Novig": (-110, -110)}
+        _f, n, anchor_books, _flag, _d = consensus_fair_prob(sane)
+        self.assertEqual(n, 2)
+        self.assertIn("Kalshi", anchor_books)
+        _f, n, anchor_books, _flag, _d = consensus_fair_prob(
+            {"Kalshi": (-300, -300), "Novig": (-110, -110)})
+        self.assertEqual(n, 1)
+        self.assertEqual(anchor_books, ["Novig"])
+        _f, n, anchor_books, _flag, _d = consensus_fair_prob(
+            {"Kalshi": (10000, -110), "Novig": (-110, -110)})
+        self.assertEqual(n, 1)
+        self.assertEqual(anchor_books, ["Novig"])
+        _f, n, anchor_books, _flag, _d = consensus_fair_prob(
+            {"Kalshi": (-10000, 10000), "Novig": (-110, -110)})
+        self.assertEqual(n, 1)
+        self.assertEqual(anchor_books, ["Novig"])
+
 
 class TestPoller(unittest.TestCase):
     def test_window_8am_to_11pm_et_only(self):
