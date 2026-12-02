@@ -50,17 +50,19 @@ Usage:
   needs no API key. Use it to verify the per-sport audience logic
   before SPORT_FILTER_ENABLED is flipped on.
 
-Per-sport preferences (Dec 2 2026): the board's Notifications
-picker sets a OneSignal tag "sport" = "nba" | "nhl" | "both" on
-each subscriber. When SPORT_FILTER_ENABLED is True, each sport's
-push goes only to subscribers tagged with that sport or "both".
-Default = NONE: a subscriber with no "sport" tag gets no push for
-either sport (opt-in per sport). The flag starts OFF; while off,
-sending is exactly as before (segment "Active Subscriptions", no
-filtering). Flip it on only after subscribers have picked and
-their tags are confirmed. NHL pushes are built but gated off
-behind NHL_PUSH_ENABLED (paper trial) — no NHL push is ever
-prepared or sent while it is False.
+Per-sport preferences (Dec 2 2026): the board's Settings panel
+has two independent toggles (NBA, NHL), one per sport. Each
+toggle sets its own OneSignal boolean tag — "notify_nba" and
+"notify_nhl" ("true"/"false"). When SPORT_FILTER_ENABLED is
+True, each sport's push goes only to subscribers whose tag for
+that sport is "true". Default = NONE: both toggles off (no tag,
+or "false") means no push for either sport (opt-in per sport).
+The flag starts OFF; while off, sending is exactly as before
+(segment "Active Subscriptions", no filtering). Flip it on only
+after subscribers have set their toggles and their tags are
+confirmed. NHL pushes are built but gated off behind
+NHL_PUSH_ENABLED (paper trial) — no NHL push is ever prepared
+or sent while it is False.
 
 Exit codes: 0 = push sent or nothing to send; 1 = new board unreadable or
 the OneSignal call failed (workflow runs this step with continue-on-error,
@@ -87,23 +89,26 @@ API_URL = os.environ.get(
 
 # Per-sport push preferences (Dec 2 2026).
 #
-# The board's Notifications picker sets a OneSignal tag "sport" =
-# "nba" | "nhl" | "both" on each subscriber. The send side filters
-# by that tag — but ONLY when SPORT_FILTER_ENABLED is True.
+# The board's Settings panel has two independent toggles (NBA,
+# NHL), one per sport. Each toggle sets its own OneSignal boolean
+# tag — "notify_nba" and "notify_nhl" ("true"/"false"). The send
+# side filters by that tag — but ONLY when SPORT_FILTER_ENABLED
+# is True.
 #
-# Default = NONE (George, Dec 2 2026): a subscriber with no "sport"
-# tag gets NO push for either sport. They must pick in the board's
-# picker, which stays prominent until they choose. This is opt-in
-# per sport, and it is what makes default-none acceptable — unlike
-# the parked Nov 30 per-user thresholds, which had a config file and
-# no UI, so a user could silently lose pushes with no way to see or
-# fix it. Here the picker is visible and fixable.
+# Default = NONE (George, Dec 2 2026): both toggles off (no tag,
+# or "false") means NO push for either sport. The user opts in
+# per sport in Settings. The prompt banner on the main screen
+# ("Pick which sports you want pushes for — Settings") stays
+# visible until at least one toggle is on, so nobody silently
+# loses pushes with no way to see or fix it (the flaw of the
+# parked Nov 30 per-user thresholds, which had a config file and
+# no UI).
 #
 # ROLLOUT: the flag starts OFF. While off, sending is exactly as
 # before (segment "Active Subscriptions", no filtering), so George's
-# live NBA pushes keep working while subscribers pick their sports.
-# Flip it on only after George has picked and his tag is confirmed
-# (one-line change + push).
+# live NBA pushes keep working while subscribers set their
+# toggles. Flip it on only after George has set his toggles and
+# his tags are confirmed (one-line change + push).
 SPORT_FILTER_ENABLED = False
 
 # NHL pushes are built but gated OFF (paper trial, Dec 2 2026).
@@ -114,21 +119,21 @@ SPORT_FILTER_ENABLED = False
 # pushable when the gate flips on.
 NHL_PUSH_ENABLED = False
 
-SPORT_TAG = "sport"
+SPORT_TAG_NBA = "notify_nba"
+SPORT_TAG_NHL = "notify_nhl"
 
 
 def sport_filters(sport):
     """OneSignal tag filters for one sport's audience (default NONE).
 
-    Only subscribers tagged with this sport or "both" match. A
-    subscriber with no "sport" tag matches neither clause and gets
-    nothing for either sport. Used only when SPORT_FILTER_ENABLED
+    Each sport has its own boolean tag, set by the board's
+    Settings toggles: "notify_nba" / "notify_nhl" = "true" or
+    "false". Only subscribers whose tag for this sport is "true"
+    match. A subscriber with the tag "false" or no tag at all gets
+    nothing for this sport. Used only when SPORT_FILTER_ENABLED
     is True; see audience_for()."""
-    return [
-        {"field": "tag", "key": SPORT_TAG, "relation": "=", "value": sport},
-        {"operator": "OR"},
-        {"field": "tag", "key": SPORT_TAG, "relation": "=", "value": "both"},
-    ]
+    key = SPORT_TAG_NBA if sport == "nba" else SPORT_TAG_NHL
+    return [{"field": "tag", "key": key, "relation": "=", "value": "true"}]
 
 
 def audience_for(sport, filter_enabled=None):

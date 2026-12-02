@@ -1454,11 +1454,11 @@ class TestNHL(unittest.TestCase):
             os.unlink(path)
 
 
-def _tag_matches(filters, tag_value):
+def _tag_matches(filters, tags):
     """Evaluate a OneSignal tag-filter list against one subscriber's
-    sport tag (None = untagged). Supports the operators this module
-    generates (=, OR). Used to pin the default-NONE audience:
-    only the tagged sport and "both" match."""
+    tags (a dict; missing key = untagged). Supports the operators
+    this module generates (=, OR). Used to pin the default-NONE
+    audience: only the sport's own tag set to "true" matches."""
     result = None
     pending_op = "AND"
     for f in filters:
@@ -1466,11 +1466,11 @@ def _tag_matches(filters, tag_value):
             pending_op = f["operator"]
             continue
         if f.get("field") == "tag" and f.get("relation") == "=":
-            val = (tag_value == f.get("value"))
+            val = (tags.get(f.get("key")) == f.get("value"))
         elif f.get("field") == "tag" and f.get("relation") == "not_exists":
-            val = (tag_value is None)
+            val = (f.get("key") not in tags)
         elif f.get("field") == "tag" and f.get("relation") == "exists":
-            val = (tag_value is not None)
+            val = (f.get("key") in tags)
         else:
             val = False
         if result is None:
@@ -1484,26 +1484,35 @@ def _tag_matches(filters, tag_value):
 
 
 class TestPerSportPushAudience(unittest.TestCase):
-    """Per-sport push preferences (Dec 2 2026, George): the board's
-    Notifications picker sets a OneSignal tag "sport" = nba | nhl |
-    both. Default = NONE: a subscriber with no "sport" tag gets no
+    """Per-sport push preferences (Dec 2 2026, George): two
+    independent Settings toggles (NBA, NHL), one boolean OneSignal
+    tag each ("notify_nba" / "notify_nhl" = "true"/"false").
+    Default = NONE: both toggles off (no tag, or "false") means no
     push for either sport."""
 
-    def test_nba_filter_matches_nba_and_both_only(self):
+    def test_nba_filter_matches_only_notify_nba_true(self):
         import send_push_alerts as spa
         filters = spa.sport_filters("nba")
-        self.assertFalse(_tag_matches(filters, None))  # default NONE
-        self.assertTrue(_tag_matches(filters, "nba"))
-        self.assertFalse(_tag_matches(filters, "nhl"))
-        self.assertTrue(_tag_matches(filters, "both"))
+        self.assertFalse(_tag_matches(filters, {}))  # default NONE
+        self.assertTrue(_tag_matches(filters, {"notify_nba": "true"}))
+        self.assertFalse(_tag_matches(filters, {"notify_nba": "false"}))
+        self.assertFalse(_tag_matches(filters, {"notify_nhl": "true"}))
+        self.assertTrue(_tag_matches(
+            filters, {"notify_nba": "true", "notify_nhl": "true"}))
+        self.assertTrue(_tag_matches(
+            filters, {"notify_nba": "true", "notify_nhl": "false"}))
 
-    def test_nhl_filter_matches_nhl_and_both_only(self):
+    def test_nhl_filter_matches_only_notify_nhl_true(self):
         import send_push_alerts as spa
         filters = spa.sport_filters("nhl")
-        self.assertFalse(_tag_matches(filters, None))  # default NONE
-        self.assertFalse(_tag_matches(filters, "nba"))
-        self.assertTrue(_tag_matches(filters, "nhl"))
-        self.assertTrue(_tag_matches(filters, "both"))
+        self.assertFalse(_tag_matches(filters, {}))  # default NONE
+        self.assertFalse(_tag_matches(filters, {"notify_nba": "true"}))
+        self.assertTrue(_tag_matches(filters, {"notify_nhl": "true"}))
+        self.assertFalse(_tag_matches(filters, {"notify_nhl": "false"}))
+        self.assertTrue(_tag_matches(
+            filters, {"notify_nba": "true", "notify_nhl": "true"}))
+        self.assertFalse(_tag_matches(
+            filters, {"notify_nba": "true", "notify_nhl": "false"}))
 
     def test_audience_filter_off_is_todays_behavior(self):
         import send_push_alerts as spa
@@ -1749,7 +1758,11 @@ class TestNhlPushGate(unittest.TestCase):
             self.assertFalse(out["nhl"]["would_send"])  # gate off
             # The filter the flag WOULD apply is the default-none one.
             self.assertFalse(_tag_matches(
-                out["nba"]["filters_if_enabled"], None))
+                out["nba"]["filters_if_enabled"], {}))
+            self.assertTrue(_tag_matches(
+                out["nba"]["filters_if_enabled"], {"notify_nba": "true"}))
+            self.assertFalse(_tag_matches(
+                out["nhl"]["filters_if_enabled"], {"notify_nba": "true"}))
             # Dry run writes nothing.
             self.assertEqual(open(prev_path, encoding="utf-8").read(),
                              before_prev)
