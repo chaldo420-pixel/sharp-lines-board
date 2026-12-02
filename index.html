@@ -312,6 +312,7 @@
     <span class="spacer"></span>
     <button id="refreshBtn" class="refresh-btn">&#8635; Refresh live</button>
     <button id="settingsBtn" class="settings-btn" type="button">&#9881; Settings</button>
+    <button id="aboutBtn" class="settings-btn" type="button">About</button>
   </div>
   <p class="refresh-status" id="refreshStatus"></p>
   <p class="refresh-cadence" id="refreshCadence"></p>
@@ -321,11 +322,6 @@
 
   <div class="chips-label">Filter by game</div>
   <div class="chips" id="chips" role="group" aria-label="Filter by game"></div>
-
-  <div class="explainer">
-    <h2>Player props &mdash; straight main O/U lines &middot; DraftKings + FanDuel</h2>
-    <p>Main .5 lines near &minus;110, Over and Under, DraftKings and FanDuel side by side against the same fair price. Alt lines are NOT on this board. A prop&rsquo;s fair price is a consensus anchor excluding both DraftKings and FanDuel.</p>
-  </div>
 
   <div class="section-head">
     <h2>+EV plays</h2>
@@ -385,6 +381,16 @@
         <button type="button" class="switch" id="toggleNhl" role="switch" aria-checked="false" aria-label="NHL notifications"><span class="knob"></span></button>
       </div>
       <p id="settingsStatus"></p>
+    </div>
+  </div>
+  <div class="settings-overlay hidden" id="aboutOverlay">
+    <div class="settings-panel" role="dialog" aria-label="About">
+      <button type="button" class="settings-close" id="aboutClose" aria-label="Close about">&times;</button>
+      <h2>About this board</h2>
+      <p>Player props &mdash; straight main O/U lines &middot; DraftKings + FanDuel. Main .5 lines near &minus;110, Over and Under, DraftKings and FanDuel side by side against the same fair price. Alt lines are NOT on this board.</p>
+      <p>A prop&rsquo;s fair price is a sharp consensus anchor (Pinnacle, Novig, ProphetX, Kalshi and the other sharp books) excluding both DraftKings and FanDuel. Game lines use a Pinnacle no-vig price at the same line only.</p>
+      <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The placeable slice &mdash; the lines worth betting &mdash; is 55%+ estimated hit rate and +5% EV. The board refreshes every 5 min, 8 AM until the last game tips off.</p>
+      <p>NHL is a paper trial for now: the lines are tracked and graded, but there are no NHL pushes and no real bets yet.</p>
     </div>
   </div>
 </main>
@@ -568,6 +574,16 @@ function closeSettings() {
   if (ov) ov.classList.add("hidden");
 }
 
+function openAbout() {
+  var ov = $("aboutOverlay");
+  if (ov) ov.classList.remove("hidden");
+}
+
+function closeAbout() {
+  var ov = $("aboutOverlay");
+  if (ov) ov.classList.add("hidden");
+}
+
 (function () {
   var sortBtns = document.querySelectorAll("#sortRow .tab");
   for (var i = 0; i < sortBtns.length; i++) {
@@ -595,6 +611,17 @@ function closeSettings() {
   var overlay = $("settingsOverlay");
   if (overlay) overlay.addEventListener("click", function (e) {
     if (e.target === overlay) closeSettings();
+  });
+  var aboutBtn = $("aboutBtn");
+  if (aboutBtn) aboutBtn.addEventListener("click", function () {
+    var ov = $("aboutOverlay");
+    if (ov && ov.classList.contains("hidden")) openAbout(); else closeAbout();
+  });
+  var aboutCloseBtn = $("aboutClose");
+  if (aboutCloseBtn) aboutCloseBtn.addEventListener("click", closeAbout);
+  var aboutOverlay = $("aboutOverlay");
+  if (aboutOverlay) aboutOverlay.addEventListener("click", function (e) {
+    if (e.target === aboutOverlay) closeAbout();
   });
   var banner = $("notifyBanner");
   if (banner) banner.addEventListener("click", openSettings);
