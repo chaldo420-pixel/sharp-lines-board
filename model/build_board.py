@@ -69,6 +69,25 @@ Rules (same model as the Sharp Lines Dashboard):
     stops for the day once today's counted calls would pass
     850 (counter in requests_log.jsonl, committed each run).
 
+  * NHL (Dec 2 2026, George): the board carries a second sport.
+    board.json's top-level fields stay NBA (unchanged — the
+    watcher, the push sender and the tracker all read the top
+    level only), and an "nhl" key holds the same shape for
+    hockey (rows, flaggedToday, lastTipoff, snapshotAt,
+    snapshotLabel, rowCount, thresholdPct). NHL is standard
+    over/under props (Points, Assists, Shots on Goal, Goalie
+    Saves) + game lines, exactly like NBA — no alt lines. Goals
+    is NOT on the board in v1: DraftKings/FanDuel post it as
+    "Anytime Goalscorer" (one Yes price per player, no line, no
+    Under), so the DK-governs rule drops it — an Over-only
+    exception would be a v2 model change. The same anchor
+    weights, gate, one-side rule, guard and +2% threshold apply.
+    An NHL failure never kills the NBA board: the run keeps the
+    previous NHL section and refreshes NBA normally. The run's
+    last-tip-off gate uses the later of the two sports' last
+    tip-offs, so a late west-coast NHL game keeps the refresh
+    alive past the NBA cutoff.
+
 The PropLine key comes ONLY from the PROPLINE_API_KEY
 environment variable (the repo secret in CI). It is never
 logged, never written to a file. If it is missing the run
@@ -87,7 +106,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fetch_propline import (  # noqa: E402
-    PROP_MARKET_DISPLAY, _odds_for_event, best_line_links,
+    SPORT_CONFIG, _odds_for_event, best_line_links,
     list_events, parse_game_lines, parse_props)
 from poll import (  # noqa: E402
     ALERT_THRESHOLD_EV, BUDGET_CAP, BUDGET_ESTIMATE_CALLS,
@@ -101,6 +120,24 @@ ET = ZoneInfo("America/New_York")
 
 def _board_path():
     return os.path.join(REPO_ROOT, "board.json")
+
+
+def _read_board():
+    """Parsed checked-out board.json, or {} when missing/corrupt."""
+    try:
+        with open(_board_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _section(board, section):
+    """The board dict for a sport: top level for NBA (section None),
+    board["nhl"] for NHL. Missing/corrupt section -> {}."""
+    if section is None:
+        return board if isinstance(board, dict) else {}
+    sec = board.get(section) if isinstance(board, dict) else None
+    return sec if isinstance(sec, dict) else {}
 
 
 def _tier_interval(game_count):
@@ -143,19 +180,12 @@ def _last_snapshot(now_et):
     return snap_at, len(games)
 
 
-def _last_tipoff_today(now_et):
-    """Last tip-off (ET datetime) from today's board snapshot.
+def _section_tipoff(board, section, now_et):
+    """One section's last tip-off (ET datetime) for today, or None.
 
-    Stored by build() in board.json's lastTipoff field. Returns None
-    when there is no usable value for today: first run of the day,
-    a 0-row snapshot, or a missing/corrupt board.json. Zero API calls.
+    section None = top level (NBA); "nhl" = the NHL section.
     """
-    try:
-        with open(_board_path(), encoding="utf-8") as f:
-            board = json.load(f)
-    except (OSError, ValueError):
-        return None
-    raw = board.get("lastTipoff")
+    raw = _section(board, section).get("lastTipoff")
     if not raw:
         return None
     try:
@@ -168,6 +198,23 @@ def _last_tipoff_today(now_et):
     if tip_et.date() != now_et.date():
         return None
     return tip_et
+
+
+def _last_tipoff_today(now_et):
+    """Last tip-off (ET datetime) from today's board snapshot.
+
+    Stored by build() in board.json's lastTipoff field (NBA) and
+    the nhl section's lastTipoff (NHL). Returns the LATER of the
+    two — a late west-coast NHL game keeps the refresh alive past
+    the NBA cutoff. Returns None when there is no usable value for
+    today: first run of the day, a 0-row snapshot, or a missing/
+    corrupt board.json. Zero API calls.
+    """
+    board = _read_board()
+    tips = [t for t in (_section_tipoff(board, None, now_et),
+                        _section_tipoff(board, "nhl", now_et))
+            if t is not None]
+    return max(tips) if tips else None
 
 
 def _past_last_tipoff(now_et):
@@ -198,19 +245,17 @@ def _write_final_clear(now_et):
     the 21:35 ET snapshot). The clear writes rows=[] (rowCount 0)
     while keeping today's flaggedToday and lastTipoff, so the
     flagged-today count and the watcher's backfill still work.
-    Zero API calls. Returns True when it wrote, False when there
-    was nothing to clear (board already empty, or no usable
-    board on disk) — later runs then exit quietly.
+    The NHL section is cleared the same way when present (its
+    flaggedToday and lastTipoff are kept too). Zero API calls.
+    Returns True when it wrote, False when there was nothing to
+    clear (board already empty, or no usable board on disk) —
+    later runs then exit quietly.
     """
-    try:
-        with open(_board_path(), encoding="utf-8") as f:
-            board = json.load(f)
-    except (OSError, ValueError):
-        return False
+    board = _read_board()
     if not isinstance(board.get("rows"), list) or not board["rows"]:
         return False
     flagged = _load_flagged_today(now_et)
-    tip = _last_tipoff_today(now_et)
+    tip = _section_tipoff(board, None, now_et)
     out = {
         "generatedAt": datetime.now(timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ"),
@@ -224,6 +269,22 @@ def _write_final_clear(now_et):
     }
     if tip is not None:
         out["lastTipoff"] = tip.isoformat()
+    nhl = _section(board, "nhl")
+    if nhl:
+        nhl_flagged = _load_flagged_today(now_et, section="nhl")
+        nhl_tip = _section_tipoff(board, "nhl", now_et)
+        nhl_out = {
+            "generatedAt": out["generatedAt"],
+            "snapshotLabel": out["snapshotLabel"],
+            "snapshotAt": out["snapshotAt"],
+            "rowCount": 0,
+            "thresholdPct": int(ALERT_THRESHOLD_EV),
+            "flaggedToday": nhl_flagged,
+            "rows": [],
+        }
+        if nhl_tip is not None:
+            nhl_out["lastTipoff"] = nhl_tip.isoformat()
+        out["nhl"] = nhl_out
     with open(_board_path(), "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
     print(f"CLEARED: final empty board written at "
@@ -416,22 +477,19 @@ def _qualifies(row, date_str):
     return ev >= ALERT_THRESHOLD_EV and _is_sharp_anchored(row)
 
 
-def _load_flagged_today(now_et):
+def _load_flagged_today(now_et, section=None):
     """lineKeys flagged in earlier snapshots today (ET).
 
-    Read from the checked-out board.json's flaggedToday, but
-    only when that snapshot is dated today; a missing file,
-    corrupt JSON, a previous-day snapshot, or a non-list
-    flaggedToday all mean []. A 0-row snapshot keeps its
-    flaggedToday — an empty board is no data, not a reset.
+    Read from the checked-out board.json's flaggedToday (top level
+    for NBA, the "nhl" section for NHL), but only when that
+    section's snapshot is dated today; a missing file, corrupt
+    JSON, a previous-day snapshot, or a non-list flaggedToday all
+    mean []. A 0-row snapshot keeps its flaggedToday — an empty
+    board is no data, not a reset.
     """
+    sec = _section(_read_board(), section)
     try:
-        with open(_board_path(), encoding="utf-8") as f:
-            board = json.load(f)
-    except (OSError, ValueError):
-        return []
-    try:
-        snap_at = datetime.fromisoformat(board["snapshotAt"])
+        snap_at = datetime.fromisoformat(sec["snapshotAt"])
     except (KeyError, ValueError, TypeError):
         return []
     if snap_at.tzinfo is not None:
@@ -440,7 +498,7 @@ def _load_flagged_today(now_et):
         snap_at = snap_at.replace(tzinfo=ET)
     if snap_at.strftime("%Y-%m-%d") != now_et.strftime("%Y-%m-%d"):
         return []
-    flagged = board.get("flaggedToday") or []
+    flagged = sec.get("flaggedToday") or []
     if not isinstance(flagged, list):
         return []
     return [k for k in flagged if isinstance(k, str)]
@@ -522,7 +580,7 @@ def _apply_one_side(rows, old_flagged, date_str):
             row["suppressed"] = True
 
 
-def _load_prev_links(now_et):
+def _load_prev_links(now_et, section=None):
     """lineKey -> (dkLink, fdLink) from the previous same-day board.
 
     The checked-out board.json is the cache: links attached on an
@@ -530,15 +588,12 @@ def _load_prev_links(now_et):
     fetched for events with a qualifying row still missing a link.
     A missing file, corrupt JSON, a previous-day snapshot, or rows
     without links all mean an empty map. Game rows never carry
-    links (props only).
+    links (props only). section None = top level (NBA); "nhl" =
+    the NHL section.
     """
+    sec = _section(_read_board(), section)
     try:
-        with open(_board_path(), encoding="utf-8") as f:
-            board = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    try:
-        snap_at = datetime.fromisoformat(board["snapshotAt"])
+        snap_at = datetime.fromisoformat(sec["snapshotAt"])
     except (KeyError, ValueError, TypeError):
         return {}
     if snap_at.tzinfo is not None:
@@ -548,7 +603,7 @@ def _load_prev_links(now_et):
     if snap_at.strftime("%Y-%m-%d") != now_et.strftime("%Y-%m-%d"):
         return {}
     links = {}
-    for r in board.get("rows") or []:
+    for r in sec.get("rows") or []:
         if not isinstance(r, dict):
             continue
         dk = r.get("dkLink")
@@ -558,7 +613,8 @@ def _load_prev_links(now_et):
     return links
 
 
-def _attach_bet_links(rows, events, counter, date_str, now_et):
+def _attach_bet_links(rows, events, counter, date_str, now_et,
+                      sport="basketball_nba"):
     """Attach dkLink/fdLink to qualifying prop rows. Props only.
 
     Carry forward from the previous same-day board, then fetch
@@ -568,14 +624,18 @@ def _attach_bet_links(rows, events, counter, date_str, now_et):
     are budget-guarded one call at a time and logged to the daily
     call counter, so the free-tier cap still holds. A failed fetch
     leaves the rows link-less and the next refresh retries.
-    Returns (link_calls, rows_with_a_link).
+    Returns (link_calls, rows_with_a_link). `sport` selects the
+    prop market map and the /best-line sport key (NHL verified
+    Dec 2 2026: /best-line returns bet links for hockey_nhl too).
     """
-    market_key = {v: k for k, v in PROP_MARKET_DISPLAY.items()}
+    section = None if sport == "basketball_nba" else "nhl"
+    display = SPORT_CONFIG[sport]["prop_display"]
+    market_key = {v: k for k, v in display.items()}
     game_event = {}
     for ev in events:
         game_event[f"{ev.get('away_team')} @ {ev.get('home_team')}"] = (
             ev.get("id"))
-    prev_links = _load_prev_links(now_et)
+    prev_links = _load_prev_links(now_et, section=section)
     missing = {}
     for r in rows:
         if r.get("kind") != "prop":
@@ -599,7 +659,7 @@ def _attach_bet_links(rows, events, counter, date_str, now_et):
                   f"{eid}; {len(ev_rows)} row(s) stay link-less")
             break
         try:
-            links = best_line_links(eid, counter)
+            links = best_line_links(eid, counter, sport=sport)
         except RuntimeError as exc:
             print(f"BET_LINKS: fetch failed for event {eid}: {exc}")
             continue
@@ -628,12 +688,148 @@ def _attach_bet_links(rows, events, counter, date_str, now_et):
     return calls, with_link
 
 
+def _fetch_sport_rows(sport, events, counter):
+    """Fetch + parse one sport's events. Returns
+    (raw_game, raw_props, game_dates, last_tipoff).
+
+    game_dates maps "Away @ Home" -> ET date string; last_tipoff
+    is the latest scheduled tip-off (ET) or None. Raises on a
+    fetch failure — the caller decides what to do with it.
+    """
+    game_dates = {}
+    tipoffs = []
+    for ev in events:
+        game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
+        ct = ev.get("commence_time")
+        try:
+            dt = datetime.fromisoformat(ct.replace("Z", "+00:00"))
+            game_dates[game_label] = dt.astimezone(ET).date().isoformat()
+            tipoffs.append(dt.astimezone(ET))
+        except (ValueError, AttributeError):
+            game_dates[game_label] = None  # filled in by the caller
+    raw_game, raw_props = [], []
+    for ev in events:
+        game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
+        payload = _odds_for_event(ev.get("id"), counter, sport=sport)
+        raw_game.extend(parse_game_lines(payload, game_label))
+        raw_props.extend(parse_props(payload, game_label, sport=sport))
+    last_tipoff = max(tipoffs) if tipoffs else None
+    return raw_game, raw_props, game_dates, last_tipoff
+
+
+def _build_sport_section(sport, events, raw_game, raw_props, game_dates,
+                         last_tipoff, counter, date_str, now_et,
+                         label, generated_at, ts, source):
+    """One sport's board section from fetched rows.
+
+    Runs the model (game rows + prop rows), slims the rows,
+    applies the one-side rule and the flip markers, attaches bet
+    links, and returns (section, stats). section has the same
+    shape as the NBA top level: snapshotLabel, snapshotAt,
+    rowCount, thresholdPct, flaggedToday, rows, lastTipoff?
+    (plus generatedAt). Raises on a model failure — the caller
+    decides whether to keep the previous section (NHL) or fail
+    the run (NBA).
+    """
+    section = None if sport == "basketball_nba" else "nhl"
+    game_rows = run_game_rows(raw_game, ts, source)
+    prop_rows = run_prop_rows(raw_props, ts, source)
+
+    dash_rows = []
+    for r in game_rows:
+        dash_rows.append(_game_dash_row(
+            r, game_dates.get(r["game"]) or date_str))
+    for r in prop_rows:
+        dash_rows.append(_prop_dash_row(
+            r, game_dates.get(r["game"]) or date_str))
+    dash_rows.sort(key=_sort_key)
+
+    slim_rows = [slim_row(r) for r in dash_rows]
+    old_flagged = _load_flagged_today(now_et, section=section)
+    # Order per run: (1) old flaggedToday loaded above;
+    # (2) qualification is computed inside the helpers;
+    # (3) one-side suppression within this snapshot;
+    # (4) flips for the KEPT qualifying rows vs OLD flaggedToday;
+    # (5) new flaggedToday = old union kept qualifying keys.
+    _apply_one_side(slim_rows, old_flagged, date_str)
+    new_flagged = _apply_flips(slim_rows, old_flagged, date_str)
+    link_calls, rows_with_link = _attach_bet_links(
+        slim_rows, events, counter, date_str, now_et, sport=sport)
+
+    out = {
+        "generatedAt": generated_at,
+        "snapshotLabel": label,
+        "snapshotAt": now_et.isoformat(),
+        "rowCount": len(dash_rows),
+        "thresholdPct": int(ALERT_THRESHOLD_EV),
+        "flaggedToday": new_flagged,
+        "rows": slim_rows,
+    }
+    if last_tipoff is not None:
+        out["lastTipoff"] = last_tipoff.isoformat()
+    stats = {
+        "events": len(game_dates),
+        "game_rows": len(game_rows),
+        "prop_rows": len(prop_rows),
+        "board_rows": len(dash_rows),
+        "flips": sum(1 for r in slim_rows if r.get("flip")),
+        "suppressed": sum(1 for r in slim_rows if r.get("suppressed")),
+        "flagged_today": len(new_flagged),
+        "link_calls": link_calls,
+        "rows_with_link": rows_with_link,
+    }
+    return out, stats
+
+
+def _prev_nhl_section(now_et):
+    """The previous NHL section when it is dated today, else an
+    empty section. Used when an NHL fetch/build fails mid-run so
+    the board keeps the last good NHL snapshot instead of losing
+    the sport entirely (the NBA refresh still goes out).
+    """
+    board = _read_board()
+    nhl = _section(board, "nhl")
+    if nhl:
+        try:
+            snap_at = datetime.fromisoformat(nhl["snapshotAt"])
+        except (KeyError, ValueError, TypeError):
+            snap_at = None
+        if snap_at is not None:
+            if snap_at.tzinfo is not None:
+                snap_at = snap_at.astimezone(ET)
+            else:
+                snap_at = snap_at.replace(tzinfo=ET)
+            if snap_at.strftime("%Y-%m-%d") == now_et.strftime("%Y-%m-%d"):
+                return nhl
+    return {
+        "generatedAt": datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"),
+        "snapshotLabel": now_et.strftime(
+            "PropLine live · %b %-d, %-I:%M %p ET"),
+        "snapshotAt": now_et.isoformat(),
+        "rowCount": 0,
+        "thresholdPct": int(ALERT_THRESHOLD_EV),
+        "flaggedToday": [],
+        "rows": [],
+    }
+
+
 def build(now_et):
-    """One refresh. Returns (status, calls)."""
+    """One refresh. Returns (status, calls).
+
+    Builds BOTH sports in one run: the NBA section (top level,
+    unchanged) and the NHL section (board.json "nhl" key). One
+    combined PropLine call log line covers both sports' events
+    lists + odds calls, so the daily counter stays exact. An NHL
+    failure never kills the NBA board: the run keeps the previous
+    NHL section and refreshes NBA normally.
+    """
     date_str = now_et.strftime("%Y-%m-%d")
     ts = now_et.strftime("%Y-%m-%d %H:%M ET")
     label = now_et.strftime("PropLine live · %b %-d, %-I:%M %p ET")
     source = f"PropLine live {ts}"
+    generated_at = datetime.now(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
     counter = [0]
 
     if not os.path.exists(_log_path()):
@@ -645,86 +841,100 @@ def build(now_et):
               f"{BUDGET_CAP}; no refresh, no API calls")
         return "BUDGET_EXCEEDED", 0
 
-    events = list_events(counter)
-    game_dates = {}
-    tipoffs = []
-    for ev in events:
-        game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
-        ct = ev.get("commence_time")
-        try:
-            dt = datetime.fromisoformat(ct.replace("Z", "+00:00"))
-            game_dates[game_label] = dt.astimezone(ET).date().isoformat()
-            tipoffs.append(dt.astimezone(ET))
-        except (ValueError, AttributeError):
-            game_dates[game_label] = date_str
-    last_tipoff = max(tipoffs) if tipoffs else None
+    nba_events = list_events(counter)
+    nhl_events = list_events(counter, "hockey_nhl")
 
-    if not budget_ok(date_str, len(events)):
+    if not budget_ok(date_str, len(nba_events) + len(nhl_events)):
         print(f"BUDGET_EXCEEDED: today {today_total(date_str, _log_path())} "
-              f"calls + {len(events)} event calls > cap {BUDGET_CAP}; "
-              f"stopped before odds calls")
-        _log_calls(date_str, counter[0], note="events list only, "
+              f"calls + {len(nba_events)} NBA + {len(nhl_events)} NHL event "
+              f"calls > cap {BUDGET_CAP}; stopped before odds calls")
+        _log_calls(date_str, counter[0], note="events lists only, "
                    "stopped on budget")
         return "BUDGET_EXCEEDED", counter[0]
 
-    raw_game, raw_props = [], []
-    for ev in events:
-        game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
-        payload = _odds_for_event(ev.get("id"), counter)
-        raw_game.extend(parse_game_lines(payload, game_label))
-        raw_props.extend(parse_props(payload, game_label))
+    nba_raw = _fetch_sport_rows("basketball_nba", nba_events, counter)
+    try:
+        nhl_raw = _fetch_sport_rows("hockey_nhl", nhl_events, counter)
+        nhl_fetch_ok = True
+    except Exception as exc:
+        print(f"NHL: odds fetch failed ({exc}) — keeping previous "
+              f"NHL section; NBA refresh continues")
+        nhl_raw = None
+        nhl_fetch_ok = False
 
     _log_calls(date_str, counter[0],
-               note=f"{len(events)} events, {len(raw_game)} game rows, "
-                    f"{len(raw_props)} prop groups")
+               note=f"NBA {len(nba_events)} events, {len(nba_raw[0])} game "
+                    f"rows, {len(nba_raw[1])} prop groups; "
+                    f"NHL {len(nhl_events)} events"
+                    + (f", {len(nhl_raw[0])} game rows, "
+                       f"{len(nhl_raw[1])} prop groups"
+                       if nhl_fetch_ok else " (fetch failed)"))
 
-    game_rows = run_game_rows(raw_game, ts, source)
-    prop_rows = run_prop_rows(raw_props, ts, source)
+    nba_section, nba_stats = _build_sport_section(
+        "basketball_nba", nba_events, nba_raw[0], nba_raw[1],
+        nba_raw[2], nba_raw[3], counter, date_str, now_et, label,
+        generated_at, ts, source)
 
-    dash_rows = []
-    for r in game_rows:
-        dash_rows.append(_game_dash_row(
-            r, game_dates.get(r["game"], date_str)))
-    for r in prop_rows:
-        dash_rows.append(_prop_dash_row(
-            r, game_dates.get(r["game"], date_str)))
-    dash_rows.sort(key=_sort_key)
-
-    slim_rows = [slim_row(r) for r in dash_rows]
-    old_flagged = _load_flagged_today(now_et)
-    # Order per run: (1) old flaggedToday loaded above;
-    # (2) qualification is computed inside the helpers;
-    # (3) one-side suppression within this snapshot;
-    # (4) flips for the KEPT qualifying rows vs OLD flaggedToday;
-    # (5) new flaggedToday = old union kept qualifying keys.
-    _apply_one_side(slim_rows, old_flagged, date_str)
-    new_flagged = _apply_flips(slim_rows, old_flagged, date_str)
-    link_calls, rows_with_link = _attach_bet_links(
-        slim_rows, events, counter, date_str, now_et)
+    if nhl_fetch_ok:
+        try:
+            nhl_section, nhl_stats = _build_sport_section(
+                "hockey_nhl", nhl_events, nhl_raw[0], nhl_raw[1],
+                nhl_raw[2], nhl_raw[3], counter, date_str, now_et,
+                label, generated_at, ts, source)
+        except Exception as exc:
+            print(f"NHL: section build failed ({exc}) — keeping "
+                  f"previous NHL section")
+            nhl_section = _prev_nhl_section(now_et)
+            nhl_stats = {"events": len(nhl_events), "game_rows": 0,
+                         "prop_rows": 0, "board_rows": 0, "flips": 0,
+                         "suppressed": 0,
+                         "flagged_today": len(
+                             nhl_section.get("flaggedToday") or []),
+                         "link_calls": 0, "rows_with_link": 0}
+    else:
+        nhl_section = _prev_nhl_section(now_et)
+        nhl_stats = {"events": len(nhl_events), "game_rows": 0,
+                     "prop_rows": 0, "board_rows": 0, "flips": 0,
+                     "suppressed": 0,
+                     "flagged_today": len(
+                         nhl_section.get("flaggedToday") or []),
+                     "link_calls": 0, "rows_with_link": 0}
 
     out = {
-        "generatedAt": datetime.now(timezone.utc).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"),
+        "generatedAt": generated_at,
         "snapshotLabel": label,
         "snapshotAt": now_et.isoformat(),
-        "rowCount": len(dash_rows),
+        "rowCount": nba_section["rowCount"],
         "thresholdPct": int(ALERT_THRESHOLD_EV),
-        "flaggedToday": new_flagged,
-        "rows": slim_rows,
+        "flaggedToday": nba_section["flaggedToday"],
+        "rows": nba_section["rows"],
+        "nhl": nhl_section,
     }
-    if last_tipoff is not None:
-        out["lastTipoff"] = last_tipoff.isoformat()
+    if nba_section.get("lastTipoff") is not None:
+        out["lastTipoff"] = nba_section["lastTipoff"]
     with open(_board_path(), "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
 
     print(f"LIVE calls={counter[0]} "
           f"today_total={today_total(date_str, _log_path())} "
-          f"events={len(events)} game_rows={len(game_rows)} "
-          f"prop_rows={len(prop_rows)} board_rows={len(dash_rows)} "
-          f"flips={sum(1 for r in slim_rows if r.get('flip'))} "
-          f"suppressed={sum(1 for r in slim_rows if r.get('suppressed'))} "
-          f"flagged_today={len(new_flagged)} "
-          f"link_calls={link_calls} rows_with_link={rows_with_link}")
+          f"NBA events={nba_stats['events']} "
+          f"game_rows={nba_stats['game_rows']} "
+          f"prop_rows={nba_stats['prop_rows']} "
+          f"board_rows={nba_stats['board_rows']} "
+          f"flips={nba_stats['flips']} "
+          f"suppressed={nba_stats['suppressed']} "
+          f"flagged_today={nba_stats['flagged_today']} "
+          f"link_calls={nba_stats['link_calls']} "
+          f"rows_with_link={nba_stats['rows_with_link']} | "
+          f"NHL events={nhl_stats['events']} "
+          f"game_rows={nhl_stats['game_rows']} "
+          f"prop_rows={nhl_stats['prop_rows']} "
+          f"board_rows={nhl_stats['board_rows']} "
+          f"flips={nhl_stats['flips']} "
+          f"suppressed={nhl_stats['suppressed']} "
+          f"flagged_today={nhl_stats['flagged_today']} "
+          f"link_calls={nhl_stats['link_calls']} "
+          f"rows_with_link={nhl_stats['rows_with_link']}")
     return "LIVE", counter[0]
 
 

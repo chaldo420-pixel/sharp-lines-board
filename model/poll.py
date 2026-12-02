@@ -73,7 +73,11 @@ WINDOW_END_HOUR = 23     # 23:00 ET exclusive: do NOT run 23:00-08:00
 BUDGET_CAP = 4950        # stop for the day above this (Hobby tier: 5000, since Dec 2 2026)
 # Raised 850 -> 950 Dec 1 2026 (George): the 850 cap froze the board at
 # 8:35 PM after 835 calls; 950 leaves 50 headroom under the free tier.
-BUDGET_ESTIMATE_CALLS = 16  # 1 events list + up to 15 games, pre-list estimate
+# Estimate covers ONE full refresh of BOTH sports (Dec 2 2026, NHL board):
+# NBA 1 events list + up to 15 games, NHL 1 events list + up to 16 games
+# (16 = every NHL team playing). The exact check after the events lists
+# uses the real counts; this estimate only guards the pre-list check.
+BUDGET_ESTIMATE_CALLS = 33  # 1 + 15 (NBA) + 1 + 16 (NHL), pre-list estimate
 ALERT_THRESHOLD_EV = 2.0
 MAIN_CHAT_ID = "4ef1ae0c-6927-42fb-94cd-58a145a41b13"
 

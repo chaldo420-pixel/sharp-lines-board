@@ -58,6 +58,58 @@ PROP_MARKETS = ("player_points", "player_rebounds",
                 "player_assists", "player_threes")
 ALL_MARKETS = GAME_MARKETS + PROP_MARKETS
 
+# Per-sport config (Dec 2 2026, NHL board). The fetcher is
+# parameterised by sport key; the NBA constants above stay as the
+# defaults so existing callers (tests, poll.py, build_board.py)
+# keep working with no arguments. NHL uses the same game markets
+# (h2h, spreads, totals) and the same bookmaker list; only the
+# prop markets and their display names differ. Alt/milestone
+# markets (player_goals_2plus, player_points_1plus, first_goal,
+# ...) are NOT in either list — main O/U lines only, same rule
+# as the NBA board (George, Dec 2 2026: NHL is standard O/U +
+# game lines, no alt lines).
+SPORT_CONFIG = {
+    "basketball_nba": {
+        "prop_markets": PROP_MARKETS,
+        "prop_display": {
+            "player_points": "Points",
+            "player_rebounds": "Rebounds",
+            "player_assists": "Assists",
+            "player_threes": "Threes",
+        },
+    },
+    "hockey_nhl": {
+        # player_goals is listed but produces NO rows in v1 (verified
+        # Dec 2 2026): DraftKings/FanDuel post it as "Anytime
+        # Goalscorer" — one Yes price per player, point=null, no
+        # Under — while the sharps (Novig, Kalshi, Pinnacle,
+        # ProphetX) price it Over/Under at 0.5/1.5. The model's
+        # DK-governs rule (a prop needs a DK Over AND Under at the
+        # same line) therefore drops every Goals group. A Goals
+        # row would need an Over-only exception to that rule — a
+        # v2 decision, not a parameterisation. The other four
+        # markets parse as straight O/U.
+        "prop_markets": ("player_points", "player_assists",
+                         "player_goals", "player_shots_on_goal",
+                         "goalie_saves"),
+        "prop_display": {
+            "player_points": "Points",
+            "player_assists": "Assists",
+            "player_goals": "Goals",
+            "player_shots_on_goal": "Shots on Goal",
+            "goalie_saves": "Goalie Saves",
+        },
+    },
+}
+
+
+def _sport_config(sport):
+    """Prop markets + display names for a sport key."""
+    cfg = SPORT_CONFIG.get(sport)
+    if cfg is None:
+        raise ValueError(f"unknown sport: {sport!r}")
+    return cfg
+
 # Bookmaker keys to request (where available). Titles are taken
 # from the API response when present; these are fallbacks.
 # SHARP ANCHOR (Nov 20 2026, fitted weights): the prop anchor
@@ -102,12 +154,8 @@ BOOK_DISPLAY = {
     "bet365": "bet365",
 }
 
-PROP_MARKET_DISPLAY = {
-    "player_points": "Points",
-    "player_rebounds": "Rebounds",
-    "player_assists": "Assists",
-    "player_threes": "Threes",
-}
+PROP_MARKET_DISPLAY = dict(
+    SPORT_CONFIG["basketball_nba"]["prop_display"])
 
 
 def get_key():
@@ -173,13 +221,13 @@ def _get_json(path, params, counter):
         raise RuntimeError(f"PropLine request failed: {path} -> {exc}") from exc
 
 
-def list_events(counter):
-    """Return today's NBA events (list of dicts).
+def list_events(counter, sport=SPORT):
+    """Return today's events for a sport (list of dicts).
 
     Keeps events whose commence_time falls on today's date in
     America/New_York and which are not flagged live.
     """
-    data = _get_json(f"/sports/{SPORT}/events", {}, counter)
+    data = _get_json(f"/sports/{sport}/events", {}, counter)
     events = data if isinstance(data, list) else data.get("events", [])
     today = datetime.now(ET).date()
     kept = []
@@ -199,13 +247,14 @@ def list_events(counter):
     return kept
 
 
-def _odds_for_event(event_id, counter, use_filter=True):
-    params = {"markets": ",".join(ALL_MARKETS)}
+def _odds_for_event(event_id, counter, use_filter=True, sport=SPORT):
+    markets = GAME_MARKETS + _sport_config(sport)["prop_markets"]
+    params = {"markets": ",".join(markets)}
     if use_filter:
         params["bookmakers"] = ",".join(BOOKMAKERS)
     try:
         return _get_json(
-            f"/sports/{SPORT}/events/{event_id}/odds", params, counter)
+            f"/sports/{sport}/events/{event_id}/odds", params, counter)
     except RuntimeError as exc:
         if use_filter and "HTTP 400" in str(exc):
             # One bad bookmaker key spelling must not kill the
@@ -213,12 +262,12 @@ def _odds_for_event(event_id, counter, use_filter=True):
             # (The failed call already counted; the retry counts
             # as one more call, as it should.)
             return _get_json(
-                f"/sports/{SPORT}/events/{event_id}/odds",
-                {"markets": ",".join(ALL_MARKETS)}, counter)
+                f"/sports/{sport}/events/{event_id}/odds",
+                {"markets": ",".join(markets)}, counter)
         raise
 
 
-def best_line_links(event_id, counter):
+def best_line_links(event_id, counter, sport=SPORT):
     """bet_link per main prop line for one event, DraftKings/FanDuel.
 
     Calls /best-line?includeLinks=true (1 PropLine call). The
@@ -230,11 +279,13 @@ def best_line_links(event_id, counter):
     side is "Over"/"Under" and book is "draftkings"/"fanduel".
     Only main lines (point set, Over/Under sides) are kept;
     milestone/alt lines are dropped. Raises RuntimeError on
-    HTTP errors, like _get_json.
+    HTTP errors, like _get_json. Verified for hockey_nhl Dec 2
+    2026 (112 links on one event, incl. goalie_saves).
     """
+    prop_markets = _sport_config(sport)["prop_markets"]
     data = _get_json(
-        f"/sports/{SPORT}/events/{event_id}/best-line",
-        {"markets": ",".join(PROP_MARKETS), "includeLinks": "true"},
+        f"/sports/{sport}/events/{event_id}/best-line",
+        {"markets": ",".join(prop_markets), "includeLinks": "true"},
         counter)
     links = {}
     for ln in (data.get("lines") or []):
@@ -445,7 +496,7 @@ def parse_game_lines(payload, game_label):
     return rows
 
 
-def parse_props(payload, game_label):
+def parse_props(payload, game_label, sport=SPORT):
     """Parse MAIN player props into props_main.csv-style rows.
 
     Returns a list of dicts with keys: game, player, market,
@@ -458,12 +509,18 @@ def parse_props(payload, game_label):
     dropped). The DraftKings line governs: other books are only
     used at the SAME line as DraftKings for that player/market.
     A prop with no DraftKings price is skipped.
+    `sport` selects the prop markets: basketball_nba (points,
+    rebounds, assists, threes) or hockey_nhl (points, assists,
+    goals, shots on goal, goalie saves).
     """
+    cfg = _sport_config(sport)
+    prop_markets = cfg["prop_markets"]
+    prop_display = cfg["prop_display"]
     # (player, market, line) -> book_key -> (over, under)
     grouped = {}
     for key, _title, mkt in _outcomes_by_book(payload):
         mk = mkt.get("key")
-        if mk not in PROP_MARKETS:
+        if mk not in prop_markets:
             continue
         if mkt.get("line_type") not in (None, "main"):
             continue  # alt lines are never main-board props
@@ -482,7 +539,7 @@ def parse_props(payload, game_label):
             if player is None or line is None:
                 continue
             slot = grouped.setdefault(
-                (player, PROP_MARKET_DISPLAY[mk], float(line)), {})
+                (player, prop_display[mk], float(line)), {})
             over_under = slot.setdefault(key, [None, None])
             over_under[0 if side == "Over" else 1] = _american(oc["price"])
 
@@ -519,17 +576,17 @@ def parse_props(payload, game_label):
     return rows
 
 
-def fetch_all(counter):
+def fetch_all(counter, sport=SPORT):
     """One full refresh. Returns (game_rows, prop_rows, n_events).
 
     `counter` is a mutable [int] counting HTTP calls. Raises
     RuntimeError (KEY-NEEDED etc.) before any call if no key.
     """
-    events = list_events(counter)
+    events = list_events(counter, sport)
     game_rows, prop_rows = [], []
     for ev in events:
         game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
-        payload = _odds_for_event(ev.get("id"), counter)
+        payload = _odds_for_event(ev.get("id"), counter, sport=sport)
         game_rows.extend(parse_game_lines(payload, game_label))
-        prop_rows.extend(parse_props(payload, game_label))
+        prop_rows.extend(parse_props(payload, game_label, sport=sport))
     return game_rows, prop_rows, len(events)

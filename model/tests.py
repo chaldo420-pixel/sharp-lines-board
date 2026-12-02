@@ -499,21 +499,22 @@ class TestPoller(unittest.TestCase):
             dt = datetime(2026, 11, 19, hh, 0, tzinfo=et)
             self.assertEqual(in_window(dt), expected, f"hour {hh}")
 
-    def test_budget_cap_stops_before_950(self):
+    def test_budget_cap_stops_before_4950(self):
         import json as _json
         import tempfile
-        from poll import today_total, budget_ok, BUDGET_CAP
+        from poll import today_total, budget_ok, BUDGET_CAP, BUDGET_ESTIMATE_CALLS
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl",
                                         delete=False) as f:
-            f.write(_json.dumps({"date": "2026-11-19", "calls": 940}) + "\n")
+            f.write(_json.dumps({"date": "2026-11-19", "calls": 4940}) + "\n")
             path = f.name
         try:
-            self.assertEqual(today_total("2026-11-19", path), 940)
-            # 940 + 16 estimated = 956 > 950 -> must stop
-            self.assertFalse(budget_ok("2026-11-19", 16, path))
-            # 940 + 10 = 950 -> exactly at cap, allowed
+            self.assertEqual(today_total("2026-11-19", path), 4940)
+            # 4940 + 33 estimated (NBA + NHL) = 4973 > 4950 -> must stop
+            self.assertFalse(budget_ok("2026-11-19", 33, path))
+            # 4940 + 10 = 4950 -> exactly at cap, allowed
             self.assertTrue(budget_ok("2026-11-19", 10, path))
-            self.assertEqual(BUDGET_CAP, 950)
+            self.assertEqual(BUDGET_CAP, 4950)
+            self.assertEqual(BUDGET_ESTIMATE_CALLS, 33)
         finally:
             os.unlink(path)
 
@@ -895,11 +896,12 @@ class TestLastTipoff(unittest.TestCase):
             return f.name
 
     def test_tier_interval(self):
-        # Busy slates moved to 10 min on Nov 27, 2026 (was 20/15).
+        # 5 min always (Dec 2 2026, George — Hobby upgrade removed
+        # the free-tier reason for the old 10-min busy-slate cadence).
         from build_board import _tier_interval
-        self.assertEqual(_tier_interval(12), 10)
-        self.assertEqual(_tier_interval(9), 10)
-        self.assertEqual(_tier_interval(5), 10)
+        self.assertEqual(_tier_interval(12), 5)
+        self.assertEqual(_tier_interval(9), 5)
+        self.assertEqual(_tier_interval(5), 5)
         self.assertEqual(_tier_interval(4), 5)
         self.assertEqual(_tier_interval(0), 5)
 
@@ -942,10 +944,10 @@ class TestLastTipoff(unittest.TestCase):
             build_board._board_path = orig
 
     def test_skip_slack(self):
-        # 1-min slack (Nov 28, 2026): a snapshot 9.5 min old on the
-        # 10-min tier is due — the trigger grid + write latency
-        # otherwise stretches the cadence to 15 min. 8 min old is
-        # still skipped; same shape on the 5-min tier (4.5 due, 3 skip).
+        # 1-min slack (Nov 28, 2026): the trigger grid + write
+        # latency otherwise stretches the cadence. 5-min tier always
+        # (Dec 2 2026): a snapshot 4.5 min old is due, 3 min old is
+        # still skipped; older snapshots are always due.
         import os
         from datetime import datetime, timedelta
         from zoneinfo import ZoneInfo
@@ -963,7 +965,7 @@ class TestLastTipoff(unittest.TestCase):
         orig = build_board._board_path
         try:
             for n_games, age_min, expected in [
-                    (5, 9.5, False), (5, 8, True),
+                    (5, 9.5, False), (5, 8, False),
                     (4, 4.5, False), (4, 3, True)]:
                 path = self._write_board(board(n_games, age_min))
                 build_board._board_path = lambda p=path: p
@@ -1224,6 +1226,232 @@ class TestOneSide(unittest.TestCase):
         self.assertFalse(under.get("flip"))
         self.assertFalse(over.get("flip"))
         self.assertEqual(new, [old[0]])
+
+
+class TestNHL(unittest.TestCase):
+    """NHL board (Dec 2 2026, George): standard O/U props + game
+    lines, same model as NBA, no alt lines. The fetcher is
+    parameterised by sport key; the NBA defaults are unchanged."""
+
+    def _book(self, key, markets):
+        return {"key": key, "markets": markets}
+
+    def _prop_market(self, key, player, line, over, under,
+                     line_type="main"):
+        return {"key": key, "line_type": line_type, "outcomes": [
+            {"name": "Over", "description": player,
+             "point": line, "price": over},
+            {"name": "Under", "description": player,
+             "point": line, "price": under}]}
+
+    def test_nhl_sport_config(self):
+        from fetch_propline import SPORT_CONFIG, PROP_MARKETS
+        nhl = SPORT_CONFIG["hockey_nhl"]
+        self.assertEqual(nhl["prop_markets"],
+                         ("player_points", "player_assists",
+                          "player_goals", "player_shots_on_goal",
+                          "goalie_saves"))
+        self.assertEqual(nhl["prop_display"]["player_goals"], "Goals")
+        self.assertEqual(nhl["prop_display"]["player_shots_on_goal"],
+                         "Shots on Goal")
+        self.assertEqual(nhl["prop_display"]["goalie_saves"],
+                         "Goalie Saves")
+        # NBA defaults are unchanged.
+        self.assertEqual(PROP_MARKETS,
+                         ("player_points", "player_rebounds",
+                          "player_assists", "player_threes"))
+        self.assertEqual(
+            SPORT_CONFIG["basketball_nba"]["prop_display"]["player_threes"],
+            "Threes")
+
+    def test_nhl_parse_props(self):
+        from fetch_propline import parse_props
+        payload = {"bookmakers": [
+            self._book("draftkings", [
+                self._prop_market("player_goals", "Auston Matthews",
+                                  0.5, -150, 120),
+                self._prop_market("player_shots_on_goal",
+                                  "Auston Matthews", 3.5, -110, -110),
+                self._prop_market("goalie_saves", "Ilya Samsonov",
+                                  24.5, -115, -105)]),
+            self._book("novig", [
+                self._prop_market("player_goals", "Auston Matthews",
+                                  0.5, -145, 125),
+                self._prop_market("player_shots_on_goal",
+                                  "Auston Matthews", 3.5, -105, -115),
+                self._prop_market("goalie_saves", "Ilya Samsonov",
+                                  24.5, -110, -110)]),
+            self._book("pinnacle", [
+                self._prop_market("player_goals", "Auston Matthews",
+                                  0.5, -155, 125)])]}
+        rows = parse_props(payload, "Toronto @ Montreal",
+                           sport="hockey_nhl")
+        self.assertEqual(len(rows), 3)
+        by_market = {r["market"]: r for r in rows}
+        self.assertEqual(by_market["Goals"]["line"], 0.5)
+        self.assertEqual(by_market["Goals"]["dk_over"], -150)
+        self.assertEqual(by_market["Goals"]["nv_over"], -145)
+        self.assertEqual(by_market["Goals"]["pn_under"], 125)
+        self.assertEqual(by_market["Shots on Goal"]["line"], 3.5)
+        self.assertEqual(by_market["Goalie Saves"]["line"], 24.5)
+        # NBA markets are not NHL markets: the same payload parsed
+        # as NBA yields no rows (no NBA prop market keys present).
+        self.assertEqual(
+            parse_props(payload, "Toronto @ Montreal"), [])
+
+    def test_nhl_alt_markets_excluded(self):
+        # Alt/milestone markets (2+ goals, 1+ points) are never
+        # main-board props, even though the feed carries them.
+        # The alt rows below carry a point and Over/Under sides,
+        # so the market-key filter is the only thing excluding them.
+        from fetch_propline import parse_props
+        payload = {"bookmakers": [
+            self._book("draftkings", [
+                self._prop_market("player_goals_2plus",
+                                  "Auston Matthews", 2, -110, -110),
+                self._prop_market("player_points_1plus",
+                                  "Auston Matthews", 1, -110, -110),
+                self._prop_market("player_goals", "Auston Matthews",
+                                  0.5, -150, 120)])]}
+        rows = parse_props(payload, "Toronto @ Montreal",
+                           sport="hockey_nhl")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["market"], "Goals")
+
+    def test_nhl_parse_game_lines(self):
+        # Puck line is +/-1.5; alternate spreads/totals and team
+        # totals are excluded, same as NBA.
+        from fetch_propline import parse_game_lines
+
+        def ou(name, point, price):
+            return {"name": name, "side": None,
+                    "point": point, "price": price}
+
+        def side(name, side, point, price):
+            return {"name": name, "side": side,
+                    "point": point, "price": price}
+
+        payload = {"bookmakers": [
+            {"key": "pinnacle", "markets": [
+                {"key": "h2h", "line_type": "main", "outcomes": [
+                    side("Toronto Maple Leafs", "away", None, 105),
+                    side("Montreal Canadiens", "home", None, -125)]},
+                {"key": "spreads", "line_type": "main", "outcomes": [
+                    side("Toronto Maple Leafs", "away", 1.5, -200),
+                    side("Montreal Canadiens", "home", -1.5, 170)]},
+                {"key": "spreads", "line_type": "alternate",
+                 "outcomes": [
+                    side("Toronto Maple Leafs", "away", 2.5, -350),
+                    side("Montreal Canadiens", "home", -2.5, 280)]},
+                {"key": "totals", "line_type": "main", "team": None,
+                 "outcomes": [ou("Over", 6.5, -110),
+                              ou("Under", 6.5, -110)]},
+                {"key": "totals", "line_type": "main",
+                 "team": "Toronto Maple Leafs", "outcomes": [
+                    ou("Over", 3.5, 130), ou("Under", 3.5, -160)]}]},
+            {"key": "draftkings", "markets": [
+                {"key": "h2h", "line_type": "main", "outcomes": [
+                    side("Toronto Maple Leafs", "away", None, 100),
+                    side("Montreal Canadiens", "home", None, -120)]},
+                {"key": "spreads", "line_type": "main", "outcomes": [
+                    side("Toronto Maple Leafs", "away", 1.5, -195),
+                    side("Montreal Canadiens", "home", -1.5, 165)]},
+                {"key": "totals", "line_type": "main", "team": None,
+                 "outcomes": [ou("Over", 6.5, -105),
+                              ou("Under", 6.5, -115)]}]}]}
+        rows = parse_game_lines(payload, "Toronto @ Montreal")
+        self.assertEqual(len(rows), 6)
+        by_key = {(r["market"], r["side"]): r for r in rows}
+        self.assertEqual(
+            by_key[("spread", "Montreal Canadiens -1.5")][
+                "pinnacle_american"], 170)
+        self.assertEqual(
+            by_key[("spread", "Toronto Maple Leafs +1.5")][
+                "draftkings_american"], -195)
+        self.assertEqual(
+            by_key[("total", "Over 6.5")]["pinnacle_handicap"], 6.5)
+        # No alternate-spread or team-total rows.
+        self.assertFalse(any("2.5" in r["side"] and r["market"] == "spread"
+                             for r in rows))
+        self.assertFalse(any(r["market"] == "total"
+                             and r["side"] in ("Over 3.5", "Under 3.5")
+                             for r in rows))
+
+    def test_nhl_flagged_today_section(self):
+        # _load_flagged_today reads the nhl section when asked,
+        # and the NBA top level is unaffected.
+        import json as _json
+        import os
+        import tempfile
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import build_board
+        et = ZoneInfo("America/New_York")
+        now = datetime(2026, 12, 2, 18, 0, tzinfo=et)
+        board = {
+            "snapshotAt": "2026-12-02T18:00:00-05:00",
+            "flaggedToday": ["2026-12-02|NBA Game|X|Points|Over|10.5"],
+            "nhl": {
+                "snapshotAt": "2026-12-02T18:00:00-05:00",
+                "flaggedToday":
+                    ["2026-12-02|NHL Game|Y|Goals|Over|0.5"],
+            },
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(board, f)
+            path = f.name
+        orig = build_board._board_path
+        try:
+            build_board._board_path = lambda: path
+            self.assertEqual(build_board._load_flagged_today(now),
+                             ["2026-12-02|NBA Game|X|Points|Over|10.5"])
+            self.assertEqual(
+                build_board._load_flagged_today(now, section="nhl"),
+                ["2026-12-02|NHL Game|Y|Goals|Over|0.5"])
+        finally:
+            build_board._board_path = orig
+            os.unlink(path)
+
+    def test_last_tipoff_uses_later_sport(self):
+        # The run's last-tip-off gate is the later of the two
+        # sports' tip-offs, so a late NHL game keeps the refresh
+        # alive past the NBA cutoff.
+        import json as _json
+        import os
+        import tempfile
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import build_board
+        et = ZoneInfo("America/New_York")
+        now = datetime(2026, 12, 2, 18, 0, tzinfo=et)
+        nba_tip = datetime(2026, 12, 2, 21, 30, tzinfo=et)
+        nhl_tip = datetime(2026, 12, 2, 22, 30, tzinfo=et)
+        board = {
+            "lastTipoff": nba_tip.isoformat(),
+            "nhl": {"lastTipoff": nhl_tip.isoformat()},
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(board, f)
+            path = f.name
+        orig = build_board._board_path
+        try:
+            build_board._board_path = lambda: path
+            self.assertEqual(build_board._last_tipoff_today(now),
+                             nhl_tip)
+            # NBA-only board: the NBA tip-off governs.
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as f2:
+                _json.dump({"lastTipoff": nba_tip.isoformat()}, f2)
+                path2 = f2.name
+            build_board._board_path = lambda: path2
+            self.assertEqual(build_board._last_tipoff_today(now),
+                             nba_tip)
+            os.unlink(path2)
+        finally:
+            build_board._board_path = orig
+            os.unlink(path)
 
 
 if __name__ == "__main__":

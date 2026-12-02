@@ -177,6 +177,9 @@
 
   /* --- kind tabs --- */
   .tabs { margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  /* --- sport tabs (NBA | NHL, Dec 2 2026) --- */
+  .sport-tabs { margin-top: 12px; }
+  .sport-tabs .tab { font-size: 15px; padding: 8px 18px; }
   .tab {
     border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
     background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
@@ -252,7 +255,7 @@
 
 <main id="board" class="hidden">
   <div class="top-row">
-    <span class="board-title">Tonight&rsquo;s board &mdash; DraftKings + FanDuel</span>
+    <span class="board-title" id="boardTitle">Tonight&rsquo;s board &mdash; NBA &middot; DraftKings + FanDuel</span>
     <span id="snapshotLabel"></span>
     <span id="updatedLine"></span>
     <span class="spacer"></span>
@@ -260,6 +263,7 @@
   </div>
   <p class="refresh-status" id="refreshStatus"></p>
   <p class="refresh-cadence" id="refreshCadence"></p>
+  <div class="tabs sport-tabs" id="sportTabs" role="tablist" aria-label="Sport"></div>
   <div class="plays" id="tappedPush" style="display:none"></div>
 
   <div class="chips-label">Filter by game</div>
@@ -337,10 +341,15 @@ var TABS = [
   { id: "props", label: "Props \u2014 straight main O/U" },
   { id: "flagged", label: "Flagged" }
 ];
+var SPORT_TABS = [
+  { id: "nba", label: "NBA" },
+  { id: "nhl", label: "NHL" }
+];
 
 var data = null;
 var activeGame = "all";
 var activeTab = "all";
+var activeSport = "nba";
 var threshold = 2.0;
 var refreshTimer = null;
 var hasLoaded = false;
@@ -348,6 +357,11 @@ var hasLoaded = false;
 try {
   var saved = localStorage.getItem("sl-threshold");
   if (saved !== null && !isNaN(Number(saved))) threshold = Number(saved);
+} catch (e) {}
+
+try {
+  var savedSport = localStorage.getItem("sl-sport");
+  if (savedSport === "nba" || savedSport === "nhl") activeSport = savedSport;
 } catch (e) {}
 
 function $(id) { return document.getElementById(id); }
@@ -578,12 +592,16 @@ function isSharpAnchored(r) {
 
 function render() {
   if (!data) return;
-  var rows = data.rows || [];
-  if (data.thresholdPct !== null && data.thresholdPct !== undefined && !isNaN(Number(data.thresholdPct))) {
+  // Sport section (Dec 2 2026, NHL board): the top level is NBA;
+  // the "nhl" key holds the same shape for hockey. NBA is the
+  // default view; the tabs below switch the section shown.
+  var sec = activeSport === "nhl" ? (data.nhl || {}) : data;
+  var rows = sec.rows || [];
+  if (sec.thresholdPct !== null && sec.thresholdPct !== undefined && !isNaN(Number(sec.thresholdPct))) {
     // default threshold comes from the snapshot unless the user saved their own
     try {
-      if (localStorage.getItem("sl-threshold") === null) threshold = Number(data.thresholdPct);
-    } catch (e) { threshold = Number(data.thresholdPct); }
+      if (localStorage.getItem("sl-threshold") === null) threshold = Number(sec.thresholdPct);
+    } catch (e) { threshold = Number(sec.thresholdPct); }
   }
 
   // refresh cadence line under the header: how often the board
@@ -591,7 +609,7 @@ function render() {
   var cadence = $("refreshCadence");
   if (cadence) {
     var tip = null;
-    try { if (data.lastTipoff) tip = new Date(data.lastTipoff); } catch (e) { tip = null; }
+    try { if (sec.lastTipoff) tip = new Date(sec.lastTipoff); } catch (e) { tip = null; }
     var note;
     if (tip && !isNaN(tip.getTime())) {
       var th = tip.getHours(), tm = tip.getMinutes();
@@ -602,6 +620,34 @@ function render() {
       note = " (never past 11 PM ET)";
     }
     cadence.textContent = "Board refreshes every 5 min, 8 AM until the last game tips off" + note;
+  }
+
+  // sport tabs (NBA | NHL): switch the section the board shows.
+  // The tapped-push card below is NBA-only (pushes are NBA-only),
+  // so it always reads the top-level recentPushes.
+  var sportTabs = $("sportTabs");
+  if (sportTabs) {
+    sportTabs.innerHTML = "";
+    SPORT_TABS.forEach(function (t) {
+      var b = document.createElement("button");
+      b.className = "tab" + (activeSport === t.id ? " active" : "");
+      b.textContent = t.label;
+      b.setAttribute("role", "tab");
+      b.addEventListener("click", function () {
+        if (activeSport === t.id) return;
+        activeSport = t.id;
+        activeGame = "all"; // games differ per sport
+        try { localStorage.setItem("sl-sport", activeSport); } catch (e) {}
+        render();
+      });
+      sportTabs.appendChild(b);
+    });
+  }
+  var boardTitle = $("boardTitle");
+  if (boardTitle) {
+    boardTitle.textContent = activeSport === "nhl"
+      ? "Tonight\u2019s board \u2014 NHL \u00b7 DraftKings + FanDuel"
+      : "Tonight\u2019s board \u2014 NBA \u00b7 DraftKings + FanDuel";
   }
 
   // tapped push (?push=<batchId>): show exactly the lines from the
