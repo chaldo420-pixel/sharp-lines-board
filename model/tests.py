@@ -1454,5 +1454,311 @@ class TestNHL(unittest.TestCase):
             os.unlink(path)
 
 
+def _tag_matches(filters, tag_value):
+    """Evaluate a OneSignal tag-filter list against one subscriber's
+    sport tag (None = untagged). Supports the operators this module
+    generates (=, OR). Used to pin the default-NONE audience:
+    only the tagged sport and "both" match."""
+    result = None
+    pending_op = "AND"
+    for f in filters:
+        if "operator" in f:
+            pending_op = f["operator"]
+            continue
+        if f.get("field") == "tag" and f.get("relation") == "=":
+            val = (tag_value == f.get("value"))
+        elif f.get("field") == "tag" and f.get("relation") == "not_exists":
+            val = (tag_value is None)
+        elif f.get("field") == "tag" and f.get("relation") == "exists":
+            val = (tag_value is not None)
+        else:
+            val = False
+        if result is None:
+            result = val
+        elif pending_op == "OR":
+            result = result or val
+        else:
+            result = result and val
+        pending_op = "AND"
+    return bool(result)
+
+
+class TestPerSportPushAudience(unittest.TestCase):
+    """Per-sport push preferences (Dec 2 2026, George): the board's
+    Notifications picker sets a OneSignal tag "sport" = nba | nhl |
+    both. Default = NONE: a subscriber with no "sport" tag gets no
+    push for either sport."""
+
+    def test_nba_filter_matches_nba_and_both_only(self):
+        import send_push_alerts as spa
+        filters = spa.sport_filters("nba")
+        self.assertFalse(_tag_matches(filters, None))  # default NONE
+        self.assertTrue(_tag_matches(filters, "nba"))
+        self.assertFalse(_tag_matches(filters, "nhl"))
+        self.assertTrue(_tag_matches(filters, "both"))
+
+    def test_nhl_filter_matches_nhl_and_both_only(self):
+        import send_push_alerts as spa
+        filters = spa.sport_filters("nhl")
+        self.assertFalse(_tag_matches(filters, None))  # default NONE
+        self.assertFalse(_tag_matches(filters, "nba"))
+        self.assertTrue(_tag_matches(filters, "nhl"))
+        self.assertTrue(_tag_matches(filters, "both"))
+
+    def test_audience_filter_off_is_todays_behavior(self):
+        import send_push_alerts as spa
+        self.assertEqual(spa.audience_for("nba", filter_enabled=False),
+                         (["Active Subscriptions"], None))
+        self.assertEqual(spa.audience_for("nhl", filter_enabled=False),
+                         (["Active Subscriptions"], None))
+
+    def test_audience_filter_on_uses_tag_filters(self):
+        import send_push_alerts as spa
+        self.assertEqual(spa.audience_for("nba", filter_enabled=True),
+                         (["Active Subscriptions"], spa.sport_filters("nba")))
+        self.assertEqual(spa.audience_for("nhl", filter_enabled=True),
+                         (["Active Subscriptions"], spa.sport_filters("nhl")))
+
+    def test_send_push_body_has_no_filters_when_flag_off(self):
+        import send_push_alerts as spa
+        import json as _json
+        captured = {}
+        real_urlopen = spa.urllib.request.urlopen
+
+        class _FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def read(self):
+                return _json.dumps(self._payload).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured["body"] = _json.loads(req.data.decode("utf-8"))
+            return _FakeResp({"id": "notif-1", "recipients": 2})
+
+        try:
+            self.assertFalse(spa.SPORT_FILTER_ENABLED)
+            spa.urllib.request.urlopen = fake_urlopen
+            result = spa.send_push("app", "key", ["line"], "20261202-1800",
+                                   sport="nba")
+            self.assertEqual(result["id"], "notif-1")
+            self.assertEqual(captured["body"]["included_segments"],
+                             ["Active Subscriptions"])
+            self.assertNotIn("filters", captured["body"])
+            # Flag on: the same call carries the tag filters.
+            spa.SPORT_FILTER_ENABLED = True
+            try:
+                spa.send_push("app", "key", ["line"], "20261202-1800",
+                              sport="nba")
+            finally:
+                spa.SPORT_FILTER_ENABLED = False
+            self.assertEqual(captured["body"]["filters"],
+                             spa.sport_filters("nba"))
+        finally:
+            spa.urllib.request.urlopen = real_urlopen
+            spa.SPORT_FILTER_ENABLED = False
+
+
+class TestNhlPushGate(unittest.TestCase):
+    """NHL pushes (Dec 2 2026): built, same slice rules as NBA,
+    but gated OFF while the paper trial runs. prepare() must never
+    write nhl push state or put NHL alerts in the payload while
+    the gate is off."""
+
+    def _row(self, game="Tampa Bay Lightning @ Montreal Canadiens",
+             player="Alex Newhook", market="Shots on Goal", side="Under",
+             line=1.5, dk=-130, fd=None, best_ev=2.8, fair=0.5813):
+        return {"gameDate": "2026-12-02", "game": game, "kind": "prop",
+                "player": player, "market": market, "side": side,
+                "line": line, "dk": dk, "fd": fd, "bestBook": "DraftKings",
+                "bestEv": best_ev, "fairProb": fair,
+                "anchor": ["Novig", "ProphetX"], "suppressed": False,
+                "flip": False, "flipSide": None,
+                "dkLink": None, "fdLink": None}
+
+    def _board(self, rows, flagged, pushed=None, nhl_rows=None,
+               nhl_flagged=None, nhl_pushed=None):
+        b = {"snapshotAt": "2026-12-02T17:45:16-05:00",
+             "rows": rows, "flaggedToday": flagged,
+             "pushedToday": pushed or []}
+        nhl = {"snapshotAt": "2026-12-02T17:45:16-05:00",
+               "rows": nhl_rows if nhl_rows is not None else [],
+               "flaggedToday": nhl_flagged or []}
+        if nhl_pushed is not None:
+            nhl["pushedToday"] = nhl_pushed
+        b["nhl"] = nhl
+        return b
+
+    def _key(self, r):
+        import send_push_alerts as spa
+        return spa.line_key(r)
+
+    def test_nhl_diff_first_flag(self):
+        import send_push_alerts as spa
+        r = self._row(best_ev=6.0, fair=0.60)
+        k = self._key(r)
+        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
+        new = self._board([], [], nhl_rows=[r], nhl_flagged=[k])
+        alerts, _records, keys, stats = spa.compute_alerts(
+            prev["nhl"], new["nhl"], "2026-12-02")
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(keys, [k])
+        self.assertEqual(stats["firstFlagAlerts"], 1)
+
+    def test_nhl_diff_crossed(self):
+        import send_push_alerts as spa
+        old = self._row(best_ev=3.0, fair=0.53)
+        new_r = self._row(best_ev=6.0, fair=0.60)
+        k = self._key(new_r)
+        prev = self._board([], [], nhl_rows=[old], nhl_flagged=[k])
+        new = self._board([], [], nhl_rows=[new_r], nhl_flagged=[k])
+        alerts, _records, keys, stats = spa.compute_alerts(
+            prev["nhl"], new["nhl"], "2026-12-02")
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(stats["crossedAlerts"], 1)
+
+    def test_nhl_diff_below_slice_never_alerts(self):
+        import send_push_alerts as spa
+        r = self._row(best_ev=2.8, fair=0.58)
+        k = self._key(r)
+        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
+        new = self._board([], [], nhl_rows=[r], nhl_flagged=[k])
+        alerts, _records, _keys, stats = spa.compute_alerts(
+            prev["nhl"], new["nhl"], "2026-12-02")
+        self.assertEqual(alerts, [])
+        self.assertEqual(stats["totalAlerts"], 0)
+
+    def test_prepare_gate_off_writes_no_nhl_push_state(self):
+        import send_push_alerts as spa
+        import json as _json
+        import tempfile
+        r = self._row(best_ev=6.0, fair=0.60)
+        k = self._key(r)
+        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
+        new = self._board([], [], nhl_rows=[r], nhl_flagged=[k])
+        self.assertFalse(spa.NHL_PUSH_ENABLED)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(prev, f)
+            prev_path = f.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(new, f)
+            new_path = f.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            payload_path = f.name
+        try:
+            rc = spa.prepare(prev_path, new_path, payload_path)
+            self.assertEqual(rc, 0)
+            with open(payload_path, encoding="utf-8") as f:
+                payload = _json.load(f)
+            self.assertEqual(payload["nhl_alerts"], [])
+            self.assertIsNone(payload["nhl_batch_id"])
+            with open(new_path, encoding="utf-8") as f:
+                written = _json.load(f)
+            self.assertNotIn("pushedToday", written["nhl"])
+            self.assertNotIn("recentPushes", written["nhl"])
+        finally:
+            os.unlink(prev_path)
+            os.unlink(new_path)
+            os.unlink(payload_path)
+
+    def test_prepare_gate_on_writes_nhl_push_state(self):
+        import send_push_alerts as spa
+        import json as _json
+        import tempfile
+        r = self._row(best_ev=6.0, fair=0.60)
+        k = self._key(r)
+        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
+        new = self._board([], [], nhl_rows=[r], nhl_flagged=[k])
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(prev, f)
+            prev_path = f.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(new, f)
+            new_path = f.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            payload_path = f.name
+        try:
+            spa.NHL_PUSH_ENABLED = True
+            try:
+                rc = spa.prepare(prev_path, new_path, payload_path)
+            finally:
+                spa.NHL_PUSH_ENABLED = False
+            self.assertEqual(rc, 0)
+            with open(payload_path, encoding="utf-8") as f:
+                payload = _json.load(f)
+            self.assertEqual(len(payload["nhl_alerts"]), 1)
+            self.assertTrue(payload["nhl_batch_id"].endswith("-nhl"))
+            with open(new_path, encoding="utf-8") as f:
+                written = _json.load(f)
+            self.assertIn(k, written["nhl"]["pushedToday"])
+            self.assertEqual(len(written["nhl"]["recentPushes"]), 1)
+        finally:
+            os.unlink(prev_path)
+            os.unlink(new_path)
+            os.unlink(payload_path)
+
+    def test_dry_run_reports_audience_and_sends_nothing(self):
+        import send_push_alerts as spa
+        import json as _json
+        import tempfile
+        import io
+        from contextlib import redirect_stdout
+        nba_r = self._row(game="Team A @ Team B", player="P",
+                          market="Points", side="Under", line=10.5,
+                          dk=-110, best_ev=6.0, fair=0.60)
+        nhl_r = self._row(best_ev=6.0, fair=0.60)
+        nk = self._key(nba_r)
+        hk = self._key(nhl_r)
+        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
+        new = self._board([nba_r], [nk], nhl_rows=[nhl_r],
+                          nhl_flagged=[hk])
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(prev, f)
+            prev_path = f.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            _json.dump(new, f)
+            new_path = f.name
+        try:
+            before_prev = open(prev_path, encoding="utf-8").read()
+            before_new = open(new_path, encoding="utf-8").read()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = spa.dry_run(prev_path, new_path)
+            self.assertEqual(rc, 0)
+            out = _json.loads(buf.getvalue())
+            self.assertFalse(out["sport_filter_enabled"])
+            self.assertFalse(out["nhl_push_enabled"])
+            self.assertEqual(out["nba"]["alert_count"], 1)
+            self.assertTrue(out["nba"]["would_send"])
+            self.assertIsNone(out["nba"]["filters"])
+            self.assertEqual(out["nhl"]["alert_count"], 1)
+            self.assertFalse(out["nhl"]["would_send"])  # gate off
+            # The filter the flag WOULD apply is the default-none one.
+            self.assertFalse(_tag_matches(
+                out["nba"]["filters_if_enabled"], None))
+            # Dry run writes nothing.
+            self.assertEqual(open(prev_path, encoding="utf-8").read(),
+                             before_prev)
+            self.assertEqual(open(new_path, encoding="utf-8").read(),
+                             before_new)
+        finally:
+            os.unlink(prev_path)
+            os.unlink(new_path)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

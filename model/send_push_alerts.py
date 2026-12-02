@@ -45,6 +45,23 @@ Env:
 Usage:
   python3 model/send_push_alerts.py /tmp/board_prev.json board.json
 
+  --dry-run <prev> <new>: compute what WOULD be sent (both sports)
+  and print the audiences + payloads. Writes nothing, sends nothing,
+  needs no API key. Use it to verify the per-sport audience logic
+  before SPORT_FILTER_ENABLED is flipped on.
+
+Per-sport preferences (Dec 2 2026): the board's Notifications
+picker sets a OneSignal tag "sport" = "nba" | "nhl" | "both" on
+each subscriber. When SPORT_FILTER_ENABLED is True, each sport's
+push goes only to subscribers tagged with that sport or "both".
+Default = NONE: a subscriber with no "sport" tag gets no push for
+either sport (opt-in per sport). The flag starts OFF; while off,
+sending is exactly as before (segment "Active Subscriptions", no
+filtering). Flip it on only after subscribers have picked and
+their tags are confirmed. NHL pushes are built but gated off
+behind NHL_PUSH_ENABLED (paper trial) — no NHL push is ever
+prepared or sent while it is False.
+
 Exit codes: 0 = push sent or nothing to send; 1 = new board unreadable or
 the OneSignal call failed (workflow runs this step with continue-on-error,
 so a push failure never blocks the board deploy); 2 = usage error.
@@ -67,6 +84,71 @@ SHARP = {"pinnacle", "novig", "prophetx", "betonline", "bookmaker",
 BOARD_URL = "https://chaldo420-pixel.github.io/sharp-lines-board/"
 API_URL = os.environ.get(
     "ONESIGNAL_API_URL", "https://api.onesignal.com/notifications")
+
+# Per-sport push preferences (Dec 2 2026).
+#
+# The board's Notifications picker sets a OneSignal tag "sport" =
+# "nba" | "nhl" | "both" on each subscriber. The send side filters
+# by that tag — but ONLY when SPORT_FILTER_ENABLED is True.
+#
+# Default = NONE (George, Dec 2 2026): a subscriber with no "sport"
+# tag gets NO push for either sport. They must pick in the board's
+# picker, which stays prominent until they choose. This is opt-in
+# per sport, and it is what makes default-none acceptable — unlike
+# the parked Nov 30 per-user thresholds, which had a config file and
+# no UI, so a user could silently lose pushes with no way to see or
+# fix it. Here the picker is visible and fixable.
+#
+# ROLLOUT: the flag starts OFF. While off, sending is exactly as
+# before (segment "Active Subscriptions", no filtering), so George's
+# live NBA pushes keep working while subscribers pick their sports.
+# Flip it on only after George has picked and his tag is confirmed
+# (one-line change + push).
+SPORT_FILTER_ENABLED = False
+
+# NHL pushes are built but gated OFF (paper trial, Dec 2 2026).
+# When True, the "nhl" section of board.json is diffed and sent
+# like NBA (same slice rules, once-per-day dedup via
+# nhl.pushedToday). While False, no NHL push is ever prepared or
+# sent, and nhl.pushedToday is never written — so lines stay
+# pushable when the gate flips on.
+NHL_PUSH_ENABLED = False
+
+SPORT_TAG = "sport"
+
+
+def sport_filters(sport):
+    """OneSignal tag filters for one sport's audience (default NONE).
+
+    Only subscribers tagged with this sport or "both" match. A
+    subscriber with no "sport" tag matches neither clause and gets
+    nothing for either sport. Used only when SPORT_FILTER_ENABLED
+    is True; see audience_for()."""
+    return [
+        {"field": "tag", "key": SPORT_TAG, "relation": "=", "value": sport},
+        {"operator": "OR"},
+        {"field": "tag", "key": SPORT_TAG, "relation": "=", "value": "both"},
+    ]
+
+
+def audience_for(sport, filter_enabled=None):
+    """Return (included_segments, filters) for one sport's push.
+
+    Filter off: exactly today's behavior — segment "Active
+    Subscriptions", no filters (every subscriber gets it).
+    Filter on: the same segment, further restricted by the sport
+    tag filters. OneSignal evaluates filters server-side at send
+    time, so the audience is always current — no player-list fetch
+    to go stale or miss a subscriber who joined between fetch and
+    send (the include_player_ids alternative).
+    filter_enabled defaults to the SPORT_FILTER_ENABLED module flag,
+    read at call time (not bound at definition) so flipping the
+    flag takes effect without re-importing."""
+    if filter_enabled is None:
+        filter_enabled = SPORT_FILTER_ENABLED
+    if not filter_enabled:
+        return ["Active Subscriptions"], None
+    return ["Active Subscriptions"], sport_filters(sport)
 
 
 def fmt_line(line):
@@ -288,29 +370,48 @@ def load_board(path):
         return json.load(f)
 
 
-def save_board_with_pushes(new_path, new, batches, pushed):
+def save_board_with_pushes(new_path, new, batches, pushed,
+                           nhl_batches=None, nhl_pushed=None):
     """Write recentPushes + pushedToday into the new board.json (compact,
     like build_board.py) so the board can show a tapped push's lines
     and the next run knows which lines already pushed today. Called on
     every run — even with no new alerts — so a refresh never wipes the
-    batches / pushed keys carried forward from the prev board."""
+    batches / pushed keys carried forward from the prev board.
+    nhl_batches / nhl_pushed (when not None) are written into the
+    "nhl" section the same way; pass None to leave the nhl section
+    untouched (that is the gated-off state — the NHL paper trial
+    never writes push state)."""
     new["recentPushes"] = batches
     new["pushedToday"] = pushed
+    if nhl_batches is not None or nhl_pushed is not None:
+        nhl = new.get("nhl") or {}
+        if nhl_batches is not None:
+            nhl["recentPushes"] = nhl_batches
+        if nhl_pushed is not None:
+            nhl["pushedToday"] = nhl_pushed
+        new["nhl"] = nhl
     with open(new_path, "w", encoding="utf-8") as f:
         json.dump(new, f, separators=(",", ":"))
 
 
-def send_push(app_id, api_key, alerts, batch_id):
+def send_push(app_id, api_key, alerts, batch_id, sport="nba"):
     n = len(alerts)
+    segments, filters = audience_for(sport)
+    heading = (f"Sharp Lines: {n} new placeable line"
+               f"{'s' if n != 1 else ''}")
+    if sport != "nba":
+        heading = (f"Sharp Lines ({sport.upper()}): {n} new placeable "
+                   f"line{'s' if n != 1 else ''}")
     body = {
         "app_id": app_id,
-        "included_segments": ["Active Subscriptions"],
-        "headings": {"en": f"Sharp Lines: {n} new placeable line"
-                           f"{'s' if n != 1 else ''}"},
+        "included_segments": segments,
+        "headings": {"en": heading},
         "contents": {"en": "\n\n".join(alerts)},
         "url": BOARD_URL + "?push=" + batch_id,
         "data": {"kind": "slice-alert", "count": n, "batch": batch_id},
     }
+    if filters is not None:
+        body["filters"] = filters
     req = urllib.request.Request(
         API_URL,
         data=json.dumps(body).encode("utf-8"),
@@ -382,10 +483,58 @@ def prepare(prev_path, new_path, payload_path):
             deduped.append(b)
         batches = list(reversed(deduped))[-10:]
         pushed = pushed + pushed_keys
-    save_board_with_pushes(new_path, new, batches, pushed)
+
+    # NHL (Dec 2 2026, gated off — paper trial): the same diff on
+    # the "nhl" section. Carried forward from the prev board's nhl
+    # section, because build_board.py writes a fresh nhl section
+    # each run (same as the NBA top level). While the gate is off,
+    # nothing NHL is prepared, written, or put in the payload — the
+    # would-be lines are only logged, so they stay pushable when
+    # the gate flips on.
+    prev_nhl = prev.get("nhl") or {}
+    new_nhl = new.get("nhl") or {}
+    nhl_alerts, nhl_records, nhl_pushed_keys, nhl_stats = compute_alerts(
+        prev_nhl, new_nhl, today)
+    print(json.dumps({"sport": "nhl", **nhl_stats}))
+    nhl_batches = [b for b in (prev_nhl.get("recentPushes") or [])
+                   if isinstance(b, dict)
+                   and str(b.get("id", "")).startswith(day_prefix)]
+    nhl_batches = nhl_batches[-10:]
+    nhl_pushed = [k for k in (prev_nhl.get("pushedToday") or [])
+                  if k.startswith(today + "|")]
+    nhl_batch_id = None
+    if nhl_alerts:
+        if NHL_PUSH_ENABLED:
+            nhl_batch_id = batch_id + "-nhl"
+            nhl_batches = (nhl_batches + [{"id": nhl_batch_id,
+                                            "time": batch_time,
+                                            "alerts": nhl_records}])[-10:]
+            seen_ids = set()
+            deduped = []
+            for b in reversed(nhl_batches):
+                if b["id"] in seen_ids:
+                    continue
+                seen_ids.add(b["id"])
+                deduped.append(b)
+            nhl_batches = list(reversed(deduped))[-10:]
+            nhl_pushed = nhl_pushed + nhl_pushed_keys
+            print(f"PREPARED NHL: {len(nhl_alerts)} line(s) for batch "
+                  f"{nhl_batch_id}.")
+        else:
+            print(f"NHL_GATED_OFF: {len(nhl_alerts)} line(s) would have "
+                  f"pushed (gate off) — not prepared, not sent.")
+            nhl_alerts = []
+
+    if NHL_PUSH_ENABLED:
+        save_board_with_pushes(new_path, new, batches, pushed,
+                               nhl_batches, nhl_pushed)
+    else:
+        save_board_with_pushes(new_path, new, batches, pushed)
     with open(payload_path, "w", encoding="utf-8") as f:
         json.dump({"batch_id": batch_id if alerts else None,
-                   "alerts": alerts}, f)
+                   "alerts": alerts,
+                   "nhl_batch_id": nhl_batch_id,
+                   "nhl_alerts": nhl_alerts}, f)
     if not alerts:
         print("NO_NEW_SLICE_LINES — nothing to push.")
     else:
@@ -393,11 +542,40 @@ def prepare(prev_path, new_path, payload_path):
     return 0
 
 
+def _send_one(app_id, api_key, alerts, batch_id, sport="nba"):
+    """Send one sport's batch. Returns 0 (sent) or 1 (failed).
+    The NBA log lines are byte-identical to the pre-sport version;
+    other sports get a [sport] tag in their lines."""
+    label = "" if sport == "nba" else f" [{sport}]"
+    try:
+        result = send_push(app_id, api_key, alerts, batch_id, sport=sport)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:500]
+        print(f"ERROR{label}: OneSignal HTTP {e.code}: {detail}",
+              file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        print(f"ERROR{label}: OneSignal request failed: {e}", file=sys.stderr)
+        return 1
+
+    notif_id = result.get("id")
+    if not notif_id:
+        # HTTP 200 but no id = no valid subscriptions in the audience.
+        print(f"WARN{label}: OneSignal returned no notification id "
+              f"(likely zero subscribers): {result}", file=sys.stderr)
+        return 1
+    print(f"PUSH_SENT{label}: notification {notif_id}, {len(alerts)} "
+          f"line(s), recipients={result.get('recipients')}")
+    return 0
+
+
 def send_payload(payload_path):
     """Phase 2 — runs AFTER the board is deployed, so a tap opens the
     fresh board (with this push's batch already in it). Sends the
     payload written by prepare(). Returns 0 (sent or nothing to send)
-    or 1 on failure."""
+    or 1 on failure. NBA and NHL are separate OneSignal sends (each
+    sport has its own tag-filtered audience); NHL is skipped entirely
+    while NHL_PUSH_ENABLED is False."""
     try:
         with open(payload_path, encoding="utf-8") as f:
             payload = json.load(f)
@@ -407,7 +585,9 @@ def send_payload(payload_path):
         return 1
     alerts = payload.get("alerts") or []
     batch_id = payload.get("batch_id") or ""
-    if not alerts:
+    nhl_alerts = payload.get("nhl_alerts") or []
+    nhl_batch_id = payload.get("nhl_batch_id") or ""
+    if not alerts and not nhl_alerts:
         print("NO_NEW_SLICE_LINES — nothing to push.")
         return 0
 
@@ -419,31 +599,81 @@ def send_payload(payload_path):
               file=sys.stderr)
         for a in alerts:
             print("  " + a.replace("\n", " | "), file=sys.stderr)
+        for a in nhl_alerts:
+            print("  [nhl] " + a.replace("\n", " | "), file=sys.stderr)
         return 0
 
-    try:
-        result = send_push(app_id, api_key, alerts, batch_id)
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:500]
-        print(f"ERROR: OneSignal HTTP {e.code}: {detail}", file=sys.stderr)
-        return 1
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        print(f"ERROR: OneSignal request failed: {e}", file=sys.stderr)
-        return 1
+    rc = 0
+    if alerts:
+        rc = _send_one(app_id, api_key, alerts, batch_id, sport="nba") or rc
+    if nhl_alerts:
+        if not NHL_PUSH_ENABLED:
+            # Belt and braces: prepare() never puts NHL alerts in the
+            # payload while the gate is off, but never send them if
+            # one ever slips through (e.g. a stale payload).
+            print("NHL_GATED_OFF: NHL alerts in payload but gate is "
+                  "off — not sending.", file=sys.stderr)
+        else:
+            rc = _send_one(app_id, api_key, nhl_alerts, nhl_batch_id,
+                           sport="nhl") or rc
+    return rc
 
-    notif_id = result.get("id")
-    if not notif_id:
-        # HTTP 200 but no id = no valid subscriptions in the audience.
-        print(f"WARN: OneSignal returned no notification id "
-              f"(likely zero subscribers): {result}", file=sys.stderr)
+
+def dry_run(prev_path, new_path):
+    """--dry-run: compute what WOULD be sent (both sports) and print
+    the audiences + payloads as JSON. Writes nothing, sends nothing,
+    needs no API key. Use it to verify the per-sport audience logic
+    before SPORT_FILTER_ENABLED is flipped on. "filters" is the
+    audience under the current flag; "filters_if_enabled" is what the
+    tag filter would be, so the filter logic can be checked while
+    the flag is still off."""
+    try:
+        new = load_board(new_path)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: cannot read new board {new_path}: {e}", file=sys.stderr)
         return 1
-    print(f"PUSH_SENT: notification {notif_id}, {len(alerts)} line(s), "
-          f"recipients={result.get('recipients')}")
+    try:
+        prev = load_board(prev_path)
+    except (OSError, ValueError):
+        prev = {}
+    snap_at = new.get("snapshotAt") or ""
+    try:
+        snap_dt = (datetime.fromisoformat(snap_at.replace("Z", "+00:00"))
+                   .astimezone(ET))
+    except ValueError:
+        snap_dt = datetime.now(ET)
+    today = snap_dt.strftime("%Y-%m-%d")
+    batch_id = snap_dt.strftime("%Y%m%d-%H%M")
+    out = {"sport_filter_enabled": SPORT_FILTER_ENABLED,
+           "nhl_push_enabled": NHL_PUSH_ENABLED,
+           "today": today}
+    for sport, p, n in (("nba", prev, new),
+                        ("nhl", prev.get("nhl") or {}, new.get("nhl") or {})):
+        alerts, _records, _keys, stats = compute_alerts(p, n, today)
+        segments, filters = audience_for(sport)
+        out[sport] = {
+            "segments": segments,
+            "filters": filters,
+            "filters_if_enabled": sport_filters(sport),
+            "batch_id": batch_id + ("-nhl" if sport == "nhl" else ""),
+            "alert_count": len(alerts),
+            "alerts": alerts,
+            "stats": stats,
+            "would_send": bool(alerts) and (
+                sport == "nba" or NHL_PUSH_ENABLED),
+        }
+    print(json.dumps(out, indent=2))
     return 0
 
 
 def main(argv):
     args = argv[1:]
+    if args and args[0] == "--dry-run":
+        if len(args) != 3:
+            print("usage: send_push_alerts.py --dry-run "
+                  "<prev_board.json> <new_board.json>", file=sys.stderr)
+            return 2
+        return dry_run(args[1], args[2])
     if args and args[0] == "--prepare-only":
         if len(args) != 4:
             print("usage: send_push_alerts.py --prepare-only "
