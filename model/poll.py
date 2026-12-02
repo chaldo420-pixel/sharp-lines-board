@@ -70,7 +70,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ET = ZoneInfo("America/New_York")
 WINDOW_START_HOUR = 8    # 08:00 ET inclusive
 WINDOW_END_HOUR = 23     # 23:00 ET exclusive: do NOT run 23:00-08:00
-BUDGET_CAP = 850         # stop for the day above this (free tier: 1000)
+BUDGET_CAP = 950         # stop for the day above this (free tier: 1000)
+# Raised 850 -> 950 Dec 1 2026 (George): the 850 cap froze the board at
+# 8:35 PM after 835 calls; 950 leaves 50 headroom under the free tier.
 BUDGET_ESTIMATE_CALLS = 16  # 1 events list + up to 15 games, pre-list estimate
 ALERT_THRESHOLD_EV = 2.0
 MAIN_CHAT_ID = "4ef1ae0c-6927-42fb-94cd-58a145a41b13"

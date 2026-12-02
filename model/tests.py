@@ -423,21 +423,21 @@ class TestPoller(unittest.TestCase):
             dt = datetime(2026, 11, 19, hh, 0, tzinfo=et)
             self.assertEqual(in_window(dt), expected, f"hour {hh}")
 
-    def test_budget_cap_stops_before_850(self):
+    def test_budget_cap_stops_before_950(self):
         import json as _json
         import tempfile
         from poll import today_total, budget_ok, BUDGET_CAP
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl",
                                         delete=False) as f:
-            f.write(_json.dumps({"date": "2026-11-19", "calls": 840}) + "\n")
+            f.write(_json.dumps({"date": "2026-11-19", "calls": 940}) + "\n")
             path = f.name
         try:
-            self.assertEqual(today_total("2026-11-19", path), 840)
-            # 840 + 16 estimated = 856 > 850 -> must stop
+            self.assertEqual(today_total("2026-11-19", path), 940)
+            # 940 + 16 estimated = 956 > 950 -> must stop
             self.assertFalse(budget_ok("2026-11-19", 16, path))
-            # 840 + 10 = 850 -> exactly at cap, allowed
+            # 940 + 10 = 950 -> exactly at cap, allowed
             self.assertTrue(budget_ok("2026-11-19", 10, path))
-            self.assertEqual(BUDGET_CAP, 850)
+            self.assertEqual(BUDGET_CAP, 950)
         finally:
             os.unlink(path)
 
