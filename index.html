@@ -180,6 +180,25 @@
   /* --- sport tabs (NBA | NHL, Dec 2 2026) --- */
   .sport-tabs { margin-top: 12px; }
   .sport-tabs .tab { font-size: 15px; padding: 8px 18px; }
+
+  /* --- sort control (Dec 2 2026) --- */
+  .sort-row { margin-top: 12px; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
+  .sort-row .sort-label { font-weight: 600; }
+  .sort-row .tab { font-size: 13px; padding: 5px 12px; }
+
+  /* --- notifications picker (Dec 2 2026) --- */
+  .notify-card { margin-top: 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); padding: 14px; }
+  .notify-card h2 { font-size: 18px; font-weight: 800; margin: 0; }
+  .notify-card p { font-size: 14px; color: var(--dim); margin: 6px 0 0; line-height: 1.5; }
+  .notify-card.prompt { border: 2px solid var(--accent); }
+  .notify-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .notify-btn {
+    border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
+  }
+  .notify-btn.active { background: var(--accent); color: #0b120e; border: 1px solid var(--border); }
+  .notify-status { font-size: 13px; margin-top: 10px; }
+  .notify-hint { font-size: 12px !important; }
   .tab {
     border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
     background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
@@ -264,6 +283,17 @@
   <p class="refresh-status" id="refreshStatus"></p>
   <p class="refresh-cadence" id="refreshCadence"></p>
   <div class="tabs sport-tabs" id="sportTabs" role="tablist" aria-label="Sport"></div>
+  <div class="notify-card" id="notifyCard">
+    <h2>Push notifications</h2>
+    <p id="notifyPrompt">Pick which sports you want pushes for.</p>
+    <div class="notify-btns" id="notifyBtns" role="group" aria-label="Push notification sports">
+      <button type="button" class="notify-btn" data-sport="nba">NBA</button>
+      <button type="button" class="notify-btn" data-sport="nhl">NHL</button>
+      <button type="button" class="notify-btn" data-sport="both">Both</button>
+    </div>
+    <p class="notify-status" id="notifyStatus"></p>
+    <p class="notify-hint">This picks which sports your pushes cover. Use &ldquo;Enable push alerts&rdquo; below to turn pushes on for this device.</p>
+  </div>
   <div class="plays" id="tappedPush" style="display:none"></div>
 
   <div class="chips-label">Filter by game</div>
@@ -277,6 +307,11 @@
   <div class="section-head">
     <h2>+EV plays</h2>
     <span class="head-note">best of DK / FD at <b id="thresholdNote">+2.0%</b> or better</span>
+  </div>
+  <div class="sort-row" id="sortRow">
+    <span class="sort-label">Sort by</span>
+    <button type="button" class="tab" data-sort="ev">EV%</button>
+    <button type="button" class="tab" data-sort="hit">Hit %</button>
   </div>
   <div class="plays" id="plays"></div>
 
@@ -363,6 +398,123 @@ try {
   var savedSport = localStorage.getItem("sl-sport");
   if (savedSport === "nba" || savedSport === "nhl") activeSport = savedSport;
 } catch (e) {}
+
+// Sort key for the +EV plays and the remaining rows (Dec 2 2026).
+// Default "ev" is the long-standing behavior (bestEv desc). "hit"
+// sorts by fairProb (est. hit rate) desc, nulls last, ties keep the
+// EV% order. Persists in localStorage like the sport tab.
+var sortKey = "ev";
+try {
+  var savedSort = localStorage.getItem("sl-sort");
+  if (savedSort === "ev" || savedSort === "hit") sortKey = savedSort;
+} catch (e) {}
+
+function sortRows(list) {
+  return list.slice().sort(function (a, b) {
+    if (sortKey === "hit") {
+      var ah = (a.fairProb === null || a.fairProb === undefined) ? -Infinity : Number(a.fairProb);
+      var bh = (b.fairProb === null || b.fairProb === undefined) ? -Infinity : Number(b.fairProb);
+      if (bh !== ah) return bh - ah;
+    }
+    // Null bestEv sorts last (matches the pre-sort rest ordering).
+    var ae = (a.bestEv === null || a.bestEv === undefined) ? -Infinity : Number(a.bestEv);
+    var be = (b.bestEv === null || b.bestEv === undefined) ? -Infinity : Number(b.bestEv);
+    return be - ae;
+  });
+}
+
+function renderSortRow() {
+  var btns = document.querySelectorAll("#sortRow .tab");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.toggle("active", sortKey === btns[i].getAttribute("data-sort"));
+  }
+}
+
+// Per-sport push preference (Dec 2 2026). The picker sets a
+// OneSignal tag "sport" = nba | nhl | both on this subscriber.
+// Default = NONE: no tag means no pushes for either sport (opt-in
+// per sport). The card stays prominent (accent border) until a
+// choice is made, so nobody silently loses pushes with no way to
+// see or fix it.
+var NOTIFY_SPORTS = ["nba", "nhl", "both"];
+var notifySport = null;
+try {
+  var savedNotify = localStorage.getItem("sl-notify-sport");
+  if (NOTIFY_SPORTS.indexOf(savedNotify) !== -1) notifySport = savedNotify;
+} catch (e) {}
+
+function renderNotifyPicker() {
+  var card = $("notifyCard");
+  if (!card) return;
+  var prompt = $("notifyPrompt");
+  var status = $("notifyStatus");
+  var btns = document.querySelectorAll("#notifyBtns .notify-btn");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.toggle("active", notifySport === btns[i].getAttribute("data-sport"));
+  }
+  if (notifySport === null) {
+    card.classList.add("prompt");
+    if (prompt) prompt.textContent = "Pick which sports you want pushes for.";
+    if (status) status.textContent = "No sports picked yet \u2014 you won't get any pushes until you pick one.";
+  } else {
+    card.classList.remove("prompt");
+    if (prompt) prompt.textContent = "Push sports \u2014 tap to change.";
+    var label = notifySport === "nba" ? "NBA only" : notifySport === "nhl" ? "NHL only" : "NBA and NHL";
+    if (status) status.textContent = "You'll get pushes for " + label + ".";
+  }
+}
+
+function applyNotifyTag(value) {
+  // OneSignal v16: tag the subscriber so the send side can filter
+  // by sport. Queued on OneSignalDeferred so it runs once the SDK
+  // is ready; harmless to re-apply (idempotent). If the user has no
+  // OneSignal id yet (never subscribed), the call is a no-op and the
+  // stored choice is re-applied after they opt in (see the push
+  // toggle's showOn path) and on every page load.
+  try {
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(function (OneSignal) {
+      try {
+        if (OneSignal && OneSignal.User && OneSignal.User.addTag) {
+          OneSignal.User.addTag("sport", value);
+        }
+      } catch (e) { /* tag applies on next load / after opt-in */ }
+    });
+  } catch (e) {}
+}
+
+function setNotifySport(value) {
+  if (NOTIFY_SPORTS.indexOf(value) === -1) return;
+  notifySport = value;
+  try { localStorage.setItem("sl-notify-sport", value); } catch (e) {}
+  renderNotifyPicker();
+  applyNotifyTag(value);
+}
+
+(function () {
+  var sortBtns = document.querySelectorAll("#sortRow .tab");
+  for (var i = 0; i < sortBtns.length; i++) {
+    sortBtns[i].addEventListener("click", function () {
+      var v = this.getAttribute("data-sort");
+      if (v !== "ev" && v !== "hit") return;
+      sortKey = v;
+      try { localStorage.setItem("sl-sort", v); } catch (e) {}
+      renderSortRow();
+      render();
+    });
+  }
+  renderSortRow();
+  var notifyBtns = document.querySelectorAll("#notifyBtns .notify-btn");
+  for (var j = 0; j < notifyBtns.length; j++) {
+    notifyBtns[j].addEventListener("click", function () {
+      setNotifySport(this.getAttribute("data-sport"));
+    });
+  }
+  renderNotifyPicker();
+  // Re-apply the stored tag on load (covers a fresh subscription
+  // and a tag lost when the home-screen app was re-added).
+  if (notifySport !== null) applyNotifyTag(notifySport);
+})();
 
 function $(id) { return document.getElementById(id); }
 
@@ -711,9 +863,9 @@ function render() {
   // Same sharp-anchor rule as the alerts: a play must clear the
   // threshold AND be sharp-anchored (2+ books, at least 1 sharp),
   // so single-book and soft-only rows never look like plays.
-  var plays = comparable.filter(function (r) {
+  var plays = sortRows(comparable.filter(function (r) {
     return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
-  }).slice().sort(function (a, b) { return (Number(b.bestEv) || 0) - (Number(a.bestEv) || 0); });
+  }));
   $("thresholdNote").textContent = "+" + Number(threshold).toFixed(1) + "%";
   $("plays").innerHTML = plays.length
     ? plays.map(function (r, i) { return playCardHtml(r, i === 0); }).join("")
@@ -739,11 +891,7 @@ function render() {
   });
   if (activeTab === "game") rest = rest.filter(function (r) { return r.kind === "game"; });
   if (activeTab === "props") rest = rest.filter(function (r) { return r.kind === "prop"; });
-  rest.sort(function (a, b) {
-    var av = (a.bestEv === null || a.bestEv === undefined) ? -Infinity : Number(a.bestEv);
-    var bv = (b.bestEv === null || b.bestEv === undefined) ? -Infinity : Number(b.bestEv);
-    return bv - av;
-  });
+  rest = sortRows(rest);
   var restSection = $("restSection");
   if (activeTab === "flagged") {
     restSection.classList.add("hidden");
@@ -1020,6 +1168,13 @@ saveBtn.addEventListener("click", function () {
                 return;
               }
               showOn();
+              // Re-apply the stored sport tag now that this device has
+              // a OneSignal id (addTag is a no-op before subscribing).
+              try {
+                var storedSport = null;
+                try { storedSport = localStorage.getItem('sl-notify-sport'); } catch (e6) {}
+                if (storedSport && window.applyNotifyTag) { window.applyNotifyTag(storedSport); }
+              } catch (e7) {}
             }
           } catch (e) {
             setStatus('Could not change push settings \u2014 try again.');
