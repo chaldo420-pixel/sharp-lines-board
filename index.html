@@ -186,19 +186,51 @@
   .sort-row .sort-label { font-weight: 600; }
   .sort-row .tab { font-size: 13px; padding: 5px 12px; }
 
-  /* --- notifications picker (Dec 2 2026) --- */
-  .notify-card { margin-top: 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); padding: 14px; }
-  .notify-card h2 { font-size: 18px; font-weight: 800; margin: 0; }
-  .notify-card p { font-size: 14px; color: var(--dim); margin: 6px 0 0; line-height: 1.5; }
-  .notify-card.prompt { border: 2px solid var(--accent); }
-  .notify-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  .notify-btn {
-    border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
-    background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
+  /* --- settings (Dec 2 2026): notification toggles live here --- */
+  .settings-btn {
+    border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); padding: 6px 12px; font-size: 14px; font-weight: 600;
+    cursor: pointer; font-family: inherit; min-height: 2.25rem; white-space: nowrap;
   }
-  .notify-btn.active { background: var(--accent); color: #0b120e; border: 1px solid var(--border); }
-  .notify-status { font-size: 13px; margin-top: 10px; }
-  .notify-hint { font-size: 12px !important; }
+  .notify-banner {
+    display: block; margin-top: 10px; padding: 0; border: 0; background: none;
+    color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer;
+    font-family: inherit; text-align: left;
+  }
+  .settings-overlay {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 72px 16px 16px; z-index: 50;
+  }
+  .settings-panel {
+    width: 100%; max-width: 420px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--surface); padding: 16px;
+  }
+  .settings-panel h2 { font-size: 18px; font-weight: 800; margin: 0; }
+  .settings-panel p { font-size: 14px; color: var(--dim); margin: 6px 0 0; line-height: 1.5; }
+  .settings-close {
+    float: right; border: 0; background: none; color: var(--dim);
+    font-size: 20px; cursor: pointer; font-family: inherit; line-height: 1;
+    padding: 4px 8px;
+  }
+  .settings-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-top: 14px; font-size: 15px; font-weight: 600;
+  }
+  .settings-row .sub { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+  /* Toggle switch: a button with a sliding knob. */
+  .switch {
+    flex-shrink: 0; width: 52px; height: 30px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface-2);
+    cursor: pointer; padding: 0; position: relative; font-family: inherit;
+  }
+  .switch .knob {
+    position: absolute; top: 2px; left: 2px; width: 24px; height: 24px;
+    border-radius: 50%; background: var(--dim);
+    transition: left 0.15s ease, background 0.15s ease;
+  }
+  .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+  .switch[aria-checked="true"] .knob { left: 26px; background: #0b120e; }
   .tab {
     border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
     background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
@@ -279,21 +311,12 @@
     <span id="updatedLine"></span>
     <span class="spacer"></span>
     <button id="refreshBtn" class="refresh-btn">&#8635; Refresh live</button>
+    <button id="settingsBtn" class="settings-btn" type="button">&#9881; Settings</button>
   </div>
   <p class="refresh-status" id="refreshStatus"></p>
   <p class="refresh-cadence" id="refreshCadence"></p>
   <div class="tabs sport-tabs" id="sportTabs" role="tablist" aria-label="Sport"></div>
-  <div class="notify-card" id="notifyCard">
-    <h2>Push notifications</h2>
-    <p id="notifyPrompt">Pick which sports you want pushes for.</p>
-    <div class="notify-btns" id="notifyBtns" role="group" aria-label="Push notification sports">
-      <button type="button" class="notify-btn" data-sport="nba">NBA</button>
-      <button type="button" class="notify-btn" data-sport="nhl">NHL</button>
-      <button type="button" class="notify-btn" data-sport="both">Both</button>
-    </div>
-    <p class="notify-status" id="notifyStatus"></p>
-    <p class="notify-hint">This picks which sports your pushes cover. Use &ldquo;Enable push alerts&rdquo; below to turn pushes on for this device.</p>
-  </div>
+  <button type="button" class="notify-banner" id="notifyBanner">Pick which sports you want pushes for &mdash; Settings</button>
   <div class="plays" id="tappedPush" style="display:none"></div>
 
   <div class="chips-label">Filter by game</div>
@@ -348,6 +371,22 @@
   </div>
 
   <p class="footer">Game lines: Pinnacle no-vig vs DraftKings / FanDuel at the same line only &mdash; a different number is a different bet. Props: consensus fair price excluding both books. Alt lines are not on this board. Fair prices from Pinnacle (game lines) and a sharp-book consensus (props). PIN is casual protection only.</p>
+  <div class="settings-overlay hidden" id="settingsOverlay">
+    <div class="settings-panel" role="dialog" aria-label="Settings">
+      <button type="button" class="settings-close" id="settingsClose" aria-label="Close settings">&times;</button>
+      <h2>Settings</h2>
+      <p>Push notifications &mdash; turn on the sports you want alerts for. Off means no pushes for that sport.</p>
+      <div class="settings-row">
+        <span>NBA notifications<span class="sub">Placeable NBA lines</span></span>
+        <button type="button" class="switch" id="toggleNba" role="switch" aria-checked="false" aria-label="NBA notifications"><span class="knob"></span></button>
+      </div>
+      <div class="settings-row">
+        <span>NHL notifications<span class="sub">Placeable NHL lines</span></span>
+        <button type="button" class="switch" id="toggleNhl" role="switch" aria-checked="false" aria-label="NHL notifications"><span class="knob"></span></button>
+      </div>
+      <p id="settingsStatus"></p>
+    </div>
+  </div>
 </main>
 
 <script>
@@ -430,65 +469,103 @@ function renderSortRow() {
   }
 }
 
-// Per-sport push preference (Dec 2 2026). The picker sets a
-// OneSignal tag "sport" = nba | nhl | both on this subscriber.
-// Default = NONE: no tag means no pushes for either sport (opt-in
-// per sport). The card stays prominent (accent border) until a
-// choice is made, so nobody silently loses pushes with no way to
-// see or fix it.
-var NOTIFY_SPORTS = ["nba", "nhl", "both"];
-var notifySport = null;
+// Per-sport push preferences (Dec 2 2026): two independent
+// Settings toggles (NBA, NHL), one boolean OneSignal tag each
+// ("notify_nba" / "notify_nhl" = "true"/"false"). Default = NONE:
+// both off means no pushes for either sport (opt-in per sport).
+// A small banner on the main screen ("Pick which sports you want
+// pushes for - Settings") stays visible until at least one toggle
+// is on, so nobody silently loses pushes with no way to see or
+// fix it.
+var notifyNba = false;
+var notifyNhl = false;
+function loadNotifyToggle(key) {
+  try { return localStorage.getItem(key) === "true"; } catch (e) { return false; }
+}
+notifyNba = loadNotifyToggle("sl-notify-nba");
+notifyNhl = loadNotifyToggle("sl-notify-nhl");
+// One-time migration from the three-way picker (live ~10 min on
+// Dec 2): map the old sl-notify-sport choice onto the toggles.
 try {
-  var savedNotify = localStorage.getItem("sl-notify-sport");
-  if (NOTIFY_SPORTS.indexOf(savedNotify) !== -1) notifySport = savedNotify;
+  var oldChoice = localStorage.getItem("sl-notify-sport");
+  if (oldChoice !== null
+      && localStorage.getItem("sl-notify-nba") === null
+      && localStorage.getItem("sl-notify-nhl") === null) {
+    notifyNba = (oldChoice === "nba" || oldChoice === "both");
+    notifyNhl = (oldChoice === "nhl" || oldChoice === "both");
+    try {
+      localStorage.setItem("sl-notify-nba", String(notifyNba));
+      localStorage.setItem("sl-notify-nhl", String(notifyNhl));
+    } catch (e2) {}
+  }
+  localStorage.removeItem("sl-notify-sport");
 } catch (e) {}
 
-function renderNotifyPicker() {
-  var card = $("notifyCard");
-  if (!card) return;
-  var prompt = $("notifyPrompt");
-  var status = $("notifyStatus");
-  var btns = document.querySelectorAll("#notifyBtns .notify-btn");
-  for (var i = 0; i < btns.length; i++) {
-    btns[i].classList.toggle("active", notifySport === btns[i].getAttribute("data-sport"));
+function renderNotifyToggles() {
+  var nbaBtn = $("toggleNba");
+  var nhlBtn = $("toggleNhl");
+  if (nbaBtn) nbaBtn.setAttribute("aria-checked", String(notifyNba));
+  if (nhlBtn) nhlBtn.setAttribute("aria-checked", String(notifyNhl));
+  var banner = $("notifyBanner");
+  if (banner) {
+    // Show the prompt only while BOTH toggles are off.
+    banner.style.display = (notifyNba || notifyNhl) ? "none" : "";
   }
-  if (notifySport === null) {
-    card.classList.add("prompt");
-    if (prompt) prompt.textContent = "Pick which sports you want pushes for.";
-    if (status) status.textContent = "No sports picked yet \u2014 you won't get any pushes until you pick one.";
-  } else {
-    card.classList.remove("prompt");
-    if (prompt) prompt.textContent = "Push sports \u2014 tap to change.";
-    var label = notifySport === "nba" ? "NBA only" : notifySport === "nhl" ? "NHL only" : "NBA and NHL";
-    if (status) status.textContent = "You'll get pushes for " + label + ".";
+  var status = $("settingsStatus");
+  if (status) {
+    if (notifyNba && notifyNhl) status.textContent = "You'll get pushes for NBA and NHL.";
+    else if (notifyNba) status.textContent = "You'll get pushes for NBA only.";
+    else if (notifyNhl) status.textContent = "You'll get pushes for NHL only.";
+    else status.textContent = "Both off - you won't get any pushes until you turn one on.";
   }
 }
 
-function applyNotifyTag(value) {
-  // OneSignal v16: tag the subscriber so the send side can filter
-  // by sport. Queued on OneSignalDeferred so it runs once the SDK
-  // is ready; harmless to re-apply (idempotent). If the user has no
-  // OneSignal id yet (never subscribed), the call is a no-op and the
-  // stored choice is re-applied after they opt in (see the push
-  // toggle's showOn path) and on every page load.
+function applyNotifyTags() {
+  // OneSignal v16: set each sport's boolean tag to mirror its
+  // toggle ("true"/"false"). Queued on OneSignalDeferred so it
+  // runs once the SDK is ready; harmless to re-apply (idempotent).
+  // Also removes the stale "sport" tag from the short-lived
+  // three-way picker. If the user has no OneSignal id yet (never
+  // subscribed), the calls are no-ops and the stored toggles are
+  // re-applied after they opt in (see the push toggle's showOn
+  // path) and on every page load.
   try {
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     OneSignalDeferred.push(function (OneSignal) {
       try {
-        if (OneSignal && OneSignal.User && OneSignal.User.addTag) {
-          OneSignal.User.addTag("sport", value);
+        if (OneSignal && OneSignal.User) {
+          if (OneSignal.User.addTag) {
+            OneSignal.User.addTag("notify_nba", notifyNba ? "true" : "false");
+            OneSignal.User.addTag("notify_nhl", notifyNhl ? "true" : "false");
+          }
+          if (OneSignal.User.removeTag) {
+            OneSignal.User.removeTag("sport");
+          }
         }
-      } catch (e) { /* tag applies on next load / after opt-in */ }
+      } catch (e) { /* tags apply on next load / after opt-in */ }
     });
   } catch (e) {}
 }
 
-function setNotifySport(value) {
-  if (NOTIFY_SPORTS.indexOf(value) === -1) return;
-  notifySport = value;
-  try { localStorage.setItem("sl-notify-sport", value); } catch (e) {}
-  renderNotifyPicker();
-  applyNotifyTag(value);
+function setNotifyToggle(sport, on) {
+  if (sport === "nba") notifyNba = !!on;
+  else if (sport === "nhl") notifyNhl = !!on;
+  else return;
+  try {
+    localStorage.setItem("sl-notify-" + sport, String(!!on));
+  } catch (e) {}
+  renderNotifyToggles();
+  applyNotifyTags();
+}
+
+function openSettings() {
+  var ov = $("settingsOverlay");
+  if (ov) ov.classList.remove("hidden");
+}
+
+function closeSettings() {
+  var ov = $("settingsOverlay");
+  if (ov) ov.classList.add("hidden");
 }
 
 (function () {
@@ -504,16 +581,27 @@ function setNotifySport(value) {
     });
   }
   renderSortRow();
-  var notifyBtns = document.querySelectorAll("#notifyBtns .notify-btn");
-  for (var j = 0; j < notifyBtns.length; j++) {
-    notifyBtns[j].addEventListener("click", function () {
-      setNotifySport(this.getAttribute("data-sport"));
-    });
-  }
-  renderNotifyPicker();
-  // Re-apply the stored tag on load (covers a fresh subscription
-  // and a tag lost when the home-screen app was re-added).
-  if (notifySport !== null) applyNotifyTag(notifySport);
+  var nbaBtn = $("toggleNba");
+  if (nbaBtn) nbaBtn.addEventListener("click", function () { setNotifyToggle("nba", !notifyNba); });
+  var nhlBtn = $("toggleNhl");
+  if (nhlBtn) nhlBtn.addEventListener("click", function () { setNotifyToggle("nhl", !notifyNhl); });
+  var settingsBtn = $("settingsBtn");
+  if (settingsBtn) settingsBtn.addEventListener("click", function () {
+    var ov = $("settingsOverlay");
+    if (ov && ov.classList.contains("hidden")) openSettings(); else closeSettings();
+  });
+  var closeBtn = $("settingsClose");
+  if (closeBtn) closeBtn.addEventListener("click", closeSettings);
+  var overlay = $("settingsOverlay");
+  if (overlay) overlay.addEventListener("click", function (e) {
+    if (e.target === overlay) closeSettings();
+  });
+  var banner = $("notifyBanner");
+  if (banner) banner.addEventListener("click", openSettings);
+  renderNotifyToggles();
+  // Re-apply the stored tags on load (covers a fresh subscription
+  // and tags lost when the home-screen app was re-added).
+  applyNotifyTags();
 })();
 
 function $(id) { return document.getElementById(id); }
@@ -1168,13 +1256,11 @@ saveBtn.addEventListener("click", function () {
                 return;
               }
               showOn();
-              // Re-apply the stored sport tag now that this device has
-              // a OneSignal id (addTag is a no-op before subscribing).
+              // Re-apply the stored toggle tags now that this device
+              // has a OneSignal id (addTag is a no-op before subscribing).
               try {
-                var storedSport = null;
-                try { storedSport = localStorage.getItem('sl-notify-sport'); } catch (e6) {}
-                if (storedSport && window.applyNotifyTag) { window.applyNotifyTag(storedSport); }
-              } catch (e7) {}
+                if (window.applyNotifyTags) { window.applyNotifyTags(); }
+              } catch (e6) {}
             }
           } catch (e) {
             setStatus('Could not change push settings \u2014 try again.');
