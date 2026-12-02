@@ -188,8 +188,9 @@
   .sport-tabs { margin-top: 12px; }
   .sport-tabs .tab { font-size: 15px; padding: 8px 18px; }
 
-  /* --- sort control (Dec 2 2026) --- */
-  .sort-row { margin-top: 12px; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
+  /* --- sort control (Dec 2 2026): lives in the filter row --- */
+  .sort-row { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
+  .filter-row .sort-row { margin-top: 0; }
   .sort-row .sort-label { font-weight: 600; }
   .sort-row .tab { font-size: 13px; padding: 5px 12px; }
 
@@ -323,9 +324,9 @@
   </div>
   <p class="refresh-status" id="refreshStatus"></p>
   <p class="refresh-cadence" id="refreshCadence"></p>
+  <div class="plays" id="tappedPush" style="display:none"></div>
   <div class="tabs sport-tabs" id="sportTabs" role="tablist" aria-label="Sport"></div>
   <button type="button" class="notify-banner" id="notifyBanner">Pick which sports you want pushes for &mdash; Settings</button>
-  <div class="plays" id="tappedPush" style="display:none"></div>
 
   <div class="chips-label">Filter by game</div>
   <div class="chips" id="chips" role="group" aria-label="Filter by game"></div>
@@ -333,11 +334,6 @@
   <div class="section-head">
     <h2>+EV plays</h2>
     <span class="head-note">best of DK / FD at <b id="thresholdNote">+2.0%</b> or better</span>
-  </div>
-  <div class="sort-row" id="sortRow">
-    <span class="sort-label">Sort by</span>
-    <button type="button" class="tab" data-sort="ev">EV%</button>
-    <button type="button" class="tab" data-sort="hit">Hit %</button>
   </div>
   <div class="plays" id="plays"></div>
 
@@ -350,6 +346,11 @@
     </select>
     <select id="gameSelect" aria-label="Filter by game"></select>
     <select id="propKindSelect" aria-label="Filter by prop kind" class="hidden"></select>
+    <div class="sort-row" id="sortRow">
+      <span class="sort-label">Sort by</span>
+      <button type="button" class="tab" data-sort="ev">EV%</button>
+      <button type="button" class="tab" data-sort="hit">Hit %</button>
+    </div>
   </div>
 
   <div id="restSection">
@@ -456,19 +457,21 @@ try {
   if (savedSport === "nba" || savedSport === "nhl") activeSport = savedSport;
 } catch (e) {}
 
-// Sort key for the +EV plays and the remaining rows (Dec 2 2026).
-// Default "ev" is the long-standing behavior (bestEv desc). "hit"
-// sorts by fairProb (est. hit rate) desc, nulls last, ties keep the
-// EV% order. Persists in localStorage like the sport tab.
+// Sort key for the REST rows only (Dec 2 2026). Default "ev" is the
+// long-standing behavior (bestEv desc). "hit" sorts by fairProb
+// (est. hit rate) desc, nulls last, ties keep the EV% order.
+// Persists in localStorage like the sport tab. The +EV plays are
+// always sorted by EV% regardless of this key.
 var sortKey = "ev";
 try {
   var savedSort = localStorage.getItem("sl-sort");
   if (savedSort === "ev" || savedSort === "hit") sortKey = savedSort;
 } catch (e) {}
 
-function sortRows(list) {
+function sortRows(list, key) {
+  var k = (key === "ev" || key === "hit") ? key : sortKey;
   return list.slice().sort(function (a, b) {
-    if (sortKey === "hit") {
+    if (k === "hit") {
       var ah = (a.fairProb === null || a.fairProb === undefined) ? -Infinity : Number(a.fairProb);
       var bh = (b.fairProb === null || b.fairProb === undefined) ? -Infinity : Number(b.fairProb);
       if (bh !== ah) return bh - ah;
@@ -995,7 +998,7 @@ function render() {
   var flaggedAll = rows.filter(function (r) { return r.flag === "line-differs"; });
   var playsAll = sortRows(comparable.filter(function (r) {
     return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
-  }));
+  }), "ev");
   var plays = activeGame === "all" ? playsAll : playsAll.filter(function (r) { return r.game === activeGame; });
 
   // +EV plays (top game chips only).
