@@ -260,6 +260,14 @@
   .row .row-hit { font-size: 12px; font-weight: 600; color: var(--accent); margin-top: 2px; }
   .row .ev-badge { font-size: 20px; }
 
+  /* Rest rows are tappable (Dec 2 2026): tapping one opens the
+     full play card in a popup. Flagged rows stay plain. */
+  #rest .row { cursor: pointer; }
+  #rest .row:hover { border-color: var(--accent); }
+  /* The detail card sits on the panel (surface), so give it the
+     page background — the same contrast as the cards on the board. */
+  #detailBody .play { background: var(--bg); }
+
   /* --- flagged rows --- */
   .flagged-head { color: var(--warn); }
   .flag-row { border-color: var(--warn); }
@@ -407,6 +415,12 @@
       <p>NHL is a paper trial for now: the lines are tracked and graded, but there are no NHL pushes and no real bets yet.</p>
     </div>
   </div>
+  <div class="settings-overlay hidden" id="detailOverlay">
+    <div class="settings-panel" role="dialog" aria-label="Line details">
+      <button type="button" class="settings-close" id="detailClose" aria-label="Close details">&times;</button>
+      <div id="detailBody"></div>
+    </div>
+  </div>
 </main>
 
 <script>
@@ -440,6 +454,11 @@ var activeTab = "all";
 var activePropKind = "all";
 var activeRestGame = "all";
 var activeSport = "nba";
+
+// Last rendered Rest list (Dec 2 2026): the tapped Rest row is
+// looked up here by its data-rest-idx, so the popup shows the
+// exact row that was tapped. Refreshed on every render().
+var lastRest = [];
 var threshold = 2.0;
 var refreshTimer = null;
 var hasLoaded = false;
@@ -596,6 +615,21 @@ function closeAbout() {
   if (ov) ov.classList.add("hidden");
 }
 
+// Rest-row detail popup (Dec 2 2026): renders the same big play
+// card as the +EV plays section, for whatever Rest row was tapped
+// — including negative-EV rows, which show their own EV.
+function openDetail(r) {
+  var body = $("detailBody");
+  if (body) body.innerHTML = playCardHtml(r, false);
+  var ov = $("detailOverlay");
+  if (ov) ov.classList.remove("hidden");
+}
+
+function closeDetail() {
+  var ov = $("detailOverlay");
+  if (ov) ov.classList.add("hidden");
+}
+
 (function () {
   var sortBtns = document.querySelectorAll("#sortRow .tab");
   for (var i = 0; i < sortBtns.length; i++) {
@@ -634,6 +668,30 @@ function closeAbout() {
   var aboutOverlay = $("aboutOverlay");
   if (aboutOverlay) aboutOverlay.addEventListener("click", function (e) {
     if (e.target === aboutOverlay) closeAbout();
+  });
+  // Rest rows are tappable: one delegated listener on #rest finds
+  // the closest row carrying data-rest-idx and opens its full
+  // play card. Flagged rows live in #flagged, not #rest, so they
+  // stay non-clickable. The Bet links inside the popup are plain
+  // anchors — the backdrop handler only closes on a click whose
+  // target is the overlay itself, so they still open.
+  var restEl = $("rest");
+  if (restEl) restEl.addEventListener("click", function (e) {
+    var t = e.target;
+    while (t && t !== restEl) {
+      if (t.getAttribute && t.getAttribute("data-rest-idx") !== null) {
+        var row = lastRest[Number(t.getAttribute("data-rest-idx"))];
+        if (row) openDetail(row);
+        return;
+      }
+      t = t.parentNode;
+    }
+  });
+  var detailCloseBtn = $("detailClose");
+  if (detailCloseBtn) detailCloseBtn.addEventListener("click", closeDetail);
+  var detailOverlay = $("detailOverlay");
+  if (detailOverlay) detailOverlay.addEventListener("click", function (e) {
+    if (e.target === detailOverlay) closeDetail();
   });
   var banner = $("notifyBanner");
   if (banner) banner.addEventListener("click", openSettings);
@@ -833,7 +891,7 @@ function playCardHtml(r, featured) {
     grid + hit + foot + "</article>";
 }
 
-function boardRowHtml(r) {
+function boardRowHtml(r, idx) {
   function seg(book, odds, ev) {
     if (odds === null || odds === undefined) return book + " \u2014";
     var e = (ev === null || ev === undefined) ? "\u2014" : fmtPct(ev);
@@ -848,7 +906,8 @@ function boardRowHtml(r) {
   if (r.fairProb !== null && r.fairProb !== undefined) {
     hit = '<div class="row-hit">Est. hit rate ' + fairProbPct(r.fairProb) + "</div>";
   }
-  return '<article class="row"><div class="left"><div class="row-title">' + rowTitle(r) + "</div>" +
+  var dataIdx = (idx === undefined || idx === null) ? "" : ' data-rest-idx="' + idx + '"';
+  return '<article class="row"' + dataIdx + '><div class="left"><div class="row-title">' + rowTitle(r) + "</div>" +
     '<div class="row-sub">' + rowSubtitle(r) + "</div>" +
     '<div class="row-line">' + line + "</div>" + anchor + flipHtml(r) + hit + "</div>" +
     '<div class="ev-wrap">' + evBadgeHtml(r.bestEv, false) + "</div></article>";
@@ -1075,6 +1134,7 @@ function render() {
   if (activeTab === "props") rest = rest.filter(function (r) { return r.kind === "prop"; });
   if (activeTab === "props" && activePropKind !== "all") rest = rest.filter(function (r) { return r.market === activePropKind; });
   rest = sortRows(rest);
+  lastRest = rest;
   var restSection = $("restSection");
   if (activeTab === "flagged") {
     restSection.classList.add("hidden");
