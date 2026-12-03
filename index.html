@@ -72,6 +72,21 @@
       --bad: #b91c1c;
     }
   }
+  /* NHL ice-blue theme (Dec 2 2026): toggled on <body> when the
+     NHL tab is active. Only the accent changes; the rest of the
+     palette stays. #7dd3fc is light enough for the dark #0b120e
+     text used on accent backgrounds (chips, Bet buttons, active
+     tab) and reads bright as text on the dark background. */
+  body.sport-nhl {
+    --accent: #7dd3fc;
+    --accent-dim: #0c4a6e;
+  }
+  @media (prefers-color-scheme: light) {
+    body.sport-nhl {
+      --accent: #0284c7;
+      --accent-dim: #e0f2fe;
+    }
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -485,6 +500,16 @@ try {
   var savedSport = localStorage.getItem("sl-sport");
   if (savedSport === "nba" || savedSport === "nhl") activeSport = savedSport;
 } catch (e) {}
+
+// NHL ice-blue theme (Dec 2 2026): the accent variable is the
+// whole theme, so toggling a class on <body> recolors every
+// accent use (tabs, chips, EV badges, best-book borders, Bet
+// buttons, hit rate, toggles). Called on load and in render()
+// so it follows the persisted sport tab and every tab switch.
+function applySportTheme() {
+  try { document.body.classList.toggle("sport-nhl", activeSport === "nhl"); } catch (e) {}
+}
+applySportTheme();
 
 // Sort key for the REST rows only (Dec 2 2026). Default "ev" is the
 // long-standing behavior (bestEv desc). "hit" sorts by fairProb
@@ -944,6 +969,7 @@ function isSharpAnchored(r) {
 
 function render() {
   if (!data) return;
+  applySportTheme();
   // Sport section (Dec 2 2026, NHL board): the top level is NBA;
   // the "nhl" key holds the same shape for hockey. NBA is the
   // default view; the tabs below switch the section shown.
