@@ -1381,3 +1381,5 @@
 {"date": "2026-12-02", "ts": "2026-12-02T21:05:17.889064-05:00", "calls": 4, "mode": "pages", "note": "NBA 1 events, 6 game rows, 41 prop groups; NHL 1 events, 6 game rows, 50 prop groups"}
 {"date": "2026-12-02", "ts": "2026-12-02T21:05:32.108362-05:00", "calls": 1, "mode": "pages", "note": "bet links: 1 event(s)"}
 {"date": "2026-12-02", "ts": "2026-12-02T21:05:34.407849-05:00", "calls": 1, "mode": "pages", "note": "bet links: 1 event(s)"}
+{"date": "2026-12-02", "ts": "2026-12-02T21:10:32.839769-05:00", "calls": 4, "mode": "pages", "note": "NBA 1 events, 6 game rows, 41 prop groups; NHL 1 events (fetch failed)"}
+{"date": "2026-12-02", "ts": "2026-12-02T21:10:40.236033-05:00", "calls": 1, "mode": "pages", "note": "bet links: 1 event(s)"}
