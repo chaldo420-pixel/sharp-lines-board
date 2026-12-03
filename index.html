@@ -208,7 +208,7 @@
   .settings-overlay {
     position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
     display: flex; align-items: flex-start; justify-content: center;
-    padding: 72px 16px 16px; z-index: 50;
+    padding: 72px 16px 16px; z-index: 50; overflow-y: auto;
   }
   .settings-panel {
     width: 100%; max-width: 420px; border-radius: var(--radius);
@@ -368,21 +368,6 @@
     <div class="rows" id="flagged"></div>
   </div>
 
-  <div class="alerts-card">
-    <h2>Alerts</h2>
-    <p>One alert per line at or above your threshold, best book first. Prop alerts also require a sharp anchor of at least 2 books including Pinnacle, Novig, ProphetX, BetOnline, Circa, BookMaker, Kalshi, Polymarket, or Sporttrade. Chat alerts come from the watcher that reads this board.</p>
-    <div class="alert-controls">
-      <label>Alert me at EV of&nbsp; + <input id="thresholdInput" type="number" min="0" max="50" step="0.5" value="2"> %</label>
-      <button id="saveThreshold" class="save-btn" disabled>Save</button>
-    </div>
-    <div class="alert-controls" id="pushRow">
-      <button id="pushSubscribe" class="push-btn" type="button" disabled>Enable push alerts</button>
-      <span id="pushStatus" class="push-status">Checking push support…</span>
-    </div>
-    <div id="pushDiag" class="push-status" style="margin-top:6px"></div>
-    <p class="alerts-count" id="alertsCount"></p>
-  </div>
-
   <p class="footer">Game lines: Pinnacle no-vig vs DraftKings / FanDuel at the same line only &mdash; a different number is a different bet. Props: consensus fair price excluding both books. Alt lines are not on this board. Fair prices from Pinnacle (game lines) and a sharp-book consensus (props). PIN is casual protection only.</p>
   <div class="settings-overlay hidden" id="settingsOverlay">
     <div class="settings-panel" role="dialog" aria-label="Settings">
@@ -398,6 +383,18 @@
         <button type="button" class="switch" id="toggleNhl" role="switch" aria-checked="false" aria-label="NHL notifications"><span class="knob"></span></button>
       </div>
       <p id="settingsStatus"></p>
+      <h2 style="margin-top:18px">Alerts</h2>
+      <p>One alert per line at or above your threshold, best book first. Prop alerts also require a sharp anchor of at least 2 books including Pinnacle, Novig, ProphetX, BetOnline, Circa, BookMaker, Kalshi, Polymarket, or Sporttrade. Chat alerts come from the watcher that reads this board.</p>
+      <div class="alert-controls">
+        <label>Alert me at EV of&nbsp; + <input id="thresholdInput" type="number" min="0" max="50" step="0.5" value="2"> %</label>
+        <button id="saveThreshold" class="save-btn" disabled>Save</button>
+      </div>
+      <div class="alert-controls" id="pushRow">
+        <button id="pushSubscribe" class="push-btn" type="button" disabled>Enable push alerts</button>
+        <span id="pushStatus" class="push-status">Checking push support…</span>
+      </div>
+      <div id="pushDiag" class="push-status" style="margin-top:6px"></div>
+      <p class="alerts-count" id="alertsCount"></p>
     </div>
   </div>
   <div class="settings-overlay hidden" id="aboutOverlay">
