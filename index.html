@@ -462,6 +462,20 @@ var threshold = 2.0;
 var refreshTimer = null;
 var hasLoaded = false;
 
+// Tapped-push wait (Dec 2 2026): a push can arrive before the board
+// copy the app reads has caught up — GitHub Pages takes ~30s to
+// publish and raw.githubusercontent can lag minutes — so when the
+// board opens with ?push= and the batch isn't in recentPushes yet,
+// poll for the newer board instead of wrongly saying the push
+// rolled off. pushPollDead remembers a batch we already waited out
+// so the next auto-refresh doesn't start polling for it again.
+var pushPollTimer = null;
+var pushPollBatchId = null;
+var pushPollDeadline = 0;
+var pushPollDead = null;
+var PUSH_POLL_MS = 5000;
+var PUSH_POLL_TIMEOUT_MS = 3 * 60 * 1000;
+
 try {
   var saved = localStorage.getItem("sl-threshold");
   if (saved !== null && !isNaN(Number(saved))) threshold = Number(saved);
@@ -1001,14 +1015,16 @@ function render() {
     if (!batchId) {
       tapped.innerHTML = "";
       tapped.style.display = "none";
+      stopPushPoll();
+      pushPollDead = null;
     } else {
       tapped.style.display = "";
       var batches = data.recentPushes || [];
       var batch = null;
       for (var i = 0; i < batches.length; i++) { if (batches[i].id === batchId) { batch = batches[i]; break; } }
-      if (!batch) {
-        tapped.innerHTML = '<div class="empty">That push has rolled off the board &mdash; it was from an earlier refresh.</div>';
-      } else {
+      if (batch) {
+        stopPushPoll();
+        pushPollDead = null;
         var html = '<div class="section-head"><h2 class="rest">This push &mdash; ' + batch.time + ' ET</h2></div>';
         batch.alerts.forEach(function (a) {
           var desc = a.kind === "prop" ? (a.player + " " + a.market + " " + a.side + " " + a.line) : a.side;
@@ -1023,6 +1039,16 @@ function render() {
             (a.flip ? '<div class="flip-pill">' + a.flip + "</div>" : "") + "</article>";
         });
         tapped.innerHTML = html;
+      } else if (pushCaughtUp(batchId) || pushPollDead === batchId) {
+        // The board has moved past this push's refresh (or we already
+        // waited ~3 min) and the batch still isn't there — it
+        // genuinely rolled off.
+        stopPushPoll();
+        tapped.innerHTML = '<div class="empty">That push has rolled off the board &mdash; it was from an earlier refresh.</div>';
+      } else {
+        // Board is still behind the push — wait for it to catch up.
+        tapped.innerHTML = '<div class="empty">Getting the latest board — the lines from this push are on their way…</div>';
+        startPushPoll(batchId);
       }
     }
   }
@@ -1167,6 +1193,50 @@ function render() {
 
   $("snapshotLabel").textContent = data.snapshotLabel || data.snapshotAt || "";
   $("updatedLine").textContent = "\u00b7 Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+// Tapped-push wait helpers (Dec 2 2026). The batch id is the
+// snapshot time (YYYYMMDD-HHMM, ET) of the refresh that prepared
+// the push, and that refresh's board carries the batch in
+// recentPushes — so once the loaded board's snapshot is at or past
+// that minute, the board has caught up, and a batch still missing
+// from recentPushes genuinely isn't on the board.
+function batchTimeStr(batchId) {
+  var m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(batchId || "");
+  if (!m) return null;
+  return m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5];
+}
+function pushCaughtUp(batchId) {
+  var t = batchTimeStr(batchId);
+  if (!t) return false;
+  // snapshotAt is an ISO string in ET (the board is built in ET),
+  // so its first 16 chars are the same ET wall time as the batch.
+  var snap = (data && data.snapshotAt) ? String(data.snapshotAt).slice(0, 16) : "";
+  return snap !== "" && snap >= t;
+}
+function stopPushPoll() {
+  if (pushPollTimer) { clearInterval(pushPollTimer); pushPollTimer = null; }
+  pushPollBatchId = null;
+  pushPollDeadline = 0;
+}
+function startPushPoll(batchId) {
+  if (pushPollTimer) {
+    if (pushPollBatchId === batchId) return; // already waiting for this one
+    stopPushPoll();
+  }
+  pushPollBatchId = batchId;
+  pushPollDeadline = Date.now() + PUSH_POLL_TIMEOUT_MS;
+  pushPollTimer = setInterval(function () {
+    if (Date.now() >= pushPollDeadline) {
+      // Waited long enough — remember this batch as waited-out so
+      // render() shows "rolled off" and doesn't poll for it again.
+      pushPollDead = pushPollBatchId;
+      stopPushPoll();
+      loadBoard(false);
+      return;
+    }
+    loadBoard(false);
+  }, PUSH_POLL_MS);
 }
 
 async function loadBoard(manual) {
