@@ -6,6 +6,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_board import (_apply_flips, _apply_one_side,
+                         _attach_bet_links, _game_book_link,
+                         _game_link_key,
                          _is_sharp_anchored, _load_flagged_today,
                          _qualifies, line_key)
 from model import (american_to_decimal, clv_pct, compare_row,
@@ -1529,6 +1531,9 @@ class TestPerSportPushAudience(unittest.TestCase):
                          (["Active Subscriptions"], spa.sport_filters("nhl")))
 
     def test_send_push_body_has_no_filters_when_flag_off(self):
+        # Flag flipped ON Dec 3 2026 (George confirmed his NBA toggle):
+        # the default body now carries the tag filters. Temporarily
+        # setting it False still produces the old no-filter body.
         import send_push_alerts as spa
         import json as _json
         captured = {}
@@ -1552,26 +1557,26 @@ class TestPerSportPushAudience(unittest.TestCase):
             return _FakeResp({"id": "notif-1", "recipients": 2})
 
         try:
-            self.assertFalse(spa.SPORT_FILTER_ENABLED)
+            self.assertTrue(spa.SPORT_FILTER_ENABLED)
             spa.urllib.request.urlopen = fake_urlopen
             result = spa.send_push("app", "key", ["line"], "20261202-1800",
                                    sport="nba")
             self.assertEqual(result["id"], "notif-1")
             self.assertEqual(captured["body"]["included_segments"],
                              ["Active Subscriptions"])
-            self.assertNotIn("filters", captured["body"])
-            # Flag on: the same call carries the tag filters.
-            spa.SPORT_FILTER_ENABLED = True
+            self.assertEqual(captured["body"]["filters"],
+                             spa.sport_filters("nba"))
+            # Flag off: the same call carries no filters.
+            spa.SPORT_FILTER_ENABLED = False
             try:
                 spa.send_push("app", "key", ["line"], "20261202-1800",
                               sport="nba")
             finally:
-                spa.SPORT_FILTER_ENABLED = False
-            self.assertEqual(captured["body"]["filters"],
-                             spa.sport_filters("nba"))
+                spa.SPORT_FILTER_ENABLED = True
+            self.assertNotIn("filters", captured["body"])
         finally:
             spa.urllib.request.urlopen = real_urlopen
-            spa.SPORT_FILTER_ENABLED = False
+            spa.SPORT_FILTER_ENABLED = True
 
 
 class TestNhlPushGate(unittest.TestCase):
@@ -1749,11 +1754,15 @@ class TestNhlPushGate(unittest.TestCase):
                 rc = spa.dry_run(prev_path, new_path)
             self.assertEqual(rc, 0)
             out = _json.loads(buf.getvalue())
-            self.assertFalse(out["sport_filter_enabled"])
+            # Flag flipped ON Dec 3 2026 (George confirmed his NBA
+            # toggle): dry run now reports the filter as enabled and
+            # the NBA audience carries the tag filter.
+            self.assertTrue(out["sport_filter_enabled"])
             self.assertFalse(out["nhl_push_enabled"])
             self.assertEqual(out["nba"]["alert_count"], 1)
             self.assertTrue(out["nba"]["would_send"])
-            self.assertIsNone(out["nba"]["filters"])
+            self.assertEqual(out["nba"]["filters"],
+                             spa.sport_filters("nba"))
             self.assertEqual(out["nhl"]["alert_count"], 1)
             self.assertFalse(out["nhl"]["would_send"])  # gate off
             # The filter the flag WOULD apply is the default-none one.
@@ -1771,6 +1780,216 @@ class TestNhlPushGate(unittest.TestCase):
         finally:
             os.unlink(prev_path)
             os.unlink(new_path)
+
+
+class TestBetLinks(unittest.TestCase):
+    """_attach_bet_links: links on every prop (any EV) + game row.
+
+    Dec 2 2026 (George): "We have links anyway so why not use
+    them" — links attach to all prop rows regardless of EV and to
+    all game rows (moneyline/spread/total), not just +2% props.
+    A prop row that dips below +2% keeps its link via carry-forward.
+    """
+
+    GAME = "New York Knicks @ Milwaukee Bucks"
+
+    def setUp(self):
+        import build_board as bb
+        self.bb = bb
+        self.orig_best = bb.best_line_links
+        self.orig_prev = bb._load_prev_links
+        self.orig_budget = bb.budget_ok
+        self.orig_log = bb._log_calls
+        self.fetched = []
+        bb._load_prev_links = lambda now_et, section=None: {}
+        bb.budget_ok = lambda ds, n: True
+        bb._log_calls = lambda ds, n, note="": None
+        bb.best_line_links = self._stub_links
+
+    def tearDown(self):
+        bb = self.bb
+        bb.best_line_links = self.orig_best
+        bb._load_prev_links = self.orig_prev
+        bb.budget_ok = self.orig_budget
+        bb._log_calls = self.orig_log
+
+    def _stub_links(self, eid, counter, sport="basketball_nba"):
+        self.fetched.append(eid)
+        prop_links = {
+            ("Josh Hart", "player_assists", 4.5, "Under",
+             "draftkings"): "https://dk/prop",
+            ("Josh Hart", "player_assists", 4.5, "Under",
+             "fanduel"): "https://fd/prop",
+        }
+        game_links = {
+            ("moneyline", "New York Knicks", "draftkings"): {
+                None: "https://dk/ml"},
+            ("moneyline", "New York Knicks", "fanduel"): {
+                None: "https://fd/ml"},
+            ("spread", "Milwaukee Bucks", "draftkings"): {
+                4.5: "https://dk/spr"},
+            ("spread", "Milwaukee Bucks", "fanduel"): {
+                4.5: "https://fd/spr"},
+            ("total", "Over", "draftkings"): {
+                221.5: "https://dk/tot"},
+            ("total", "Over", "fanduel"): {
+                221.5: "https://fd/tot"},
+        }
+        return prop_links, game_links
+
+    def _events(self):
+        return [{"away_team": "New York Knicks",
+                 "home_team": "Milwaukee Bucks", "id": 99}]
+
+    def _prop_row(self, best_ev=1.5):
+        return {"game": self.GAME, "gameDate": "2026-12-02",
+                "kind": "prop", "player": "Josh Hart",
+                "market": "Assists", "side": "Under", "line": 4.5,
+                "bestEv": best_ev, "suppressed": False}
+
+    def _game_row(self, market, side, line):
+        return {"game": self.GAME, "gameDate": "2026-12-02",
+                "kind": "game", "player": None, "market": market,
+                "side": side, "line": line, "bestEv": -2.7}
+
+    def _attach(self, rows):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_et = datetime.now(ZoneInfo("America/New_York"))
+        return _attach_bet_links(rows, self._events(), [0],
+                                 "2026-12-02", now_et)
+
+    def test_prop_below_2pct_gets_link(self):
+        row = self._prop_row(best_ev=1.5)
+        calls, with_link = self._attach([row])
+        self.assertEqual(calls, 1)
+        self.assertEqual(row.get("dkLink"), "https://dk/prop")
+        self.assertEqual(row.get("fdLink"), "https://fd/prop")
+        self.assertEqual(with_link, 1)
+
+    def test_game_rows_get_links(self):
+        rows = [self._game_row("moneyline", "New York Knicks ML", None),
+                self._game_row("spread", "Milwaukee Bucks +4.5", None),
+                self._game_row("total", "Over 221.5", 221.5)]
+        calls, with_link = self._attach(rows)
+        # One /best-line call for the event covers props + games.
+        self.assertEqual(calls, 1)
+        self.assertEqual(rows[0].get("dkLink"), "https://dk/ml")
+        self.assertEqual(rows[0].get("fdLink"), "https://fd/ml")
+        self.assertEqual(rows[1].get("dkLink"), "https://dk/spr")
+        self.assertEqual(rows[1].get("fdLink"), "https://fd/spr")
+        self.assertEqual(rows[2].get("dkLink"), "https://dk/tot")
+        self.assertEqual(rows[2].get("fdLink"), "https://fd/tot")
+        self.assertEqual(with_link, 3)
+
+    def test_game_book_link_closest_main_line(self):
+        # Pinnacle's line often differs from the books' main line
+        # by 0.5 (Pinnacle spread -6.0 vs the books' -6.5; Pinnacle
+        # total 228.0 vs the books' 227.5). The link must be the
+        # book's closest MAIN line — and for totals that must be
+        # the game total, never a team total (110+ points away).
+        game_links = {
+            ("spread", "Atlanta Hawks", "draftkings"): {
+                -6.5: "https://dk/spr-6.5"},
+            ("spread", "Atlanta Hawks", "fanduel"): {
+                -6.5: "https://fd/spr-6.5"},
+            ("total", "Over", "draftkings"): {
+                227.5: "https://dk/tot-227.5",
+                116.5: "https://dk/team-116.5"},
+            ("total", "Over", "fanduel"): {
+                227.5: "https://fd/tot-227.5",
+                116.5: "https://fd/team-116.5"},
+        }
+        spr = {"market": "spread", "side": "Atlanta Hawks -6.0"}
+        self.assertEqual(
+            _game_book_link(game_links, spr, "draftkings"),
+            "https://dk/spr-6.5")
+        self.assertEqual(
+            _game_book_link(game_links, spr, "fanduel"),
+            "https://fd/spr-6.5")
+        tot = {"market": "total", "side": "Over 228.0", "line": 228.0}
+        self.assertEqual(
+            _game_book_link(game_links, tot, "draftkings"),
+            "https://dk/tot-227.5")
+        self.assertEqual(
+            _game_book_link(game_links, tot, "fanduel"),
+            "https://fd/tot-227.5")
+        # Too far away matches nothing (not a team total).
+        far = {"market": "total", "side": "Over 250.0", "line": 250.0}
+        self.assertIsNone(_game_book_link(game_links, far, "draftkings"))
+
+    def test_game_book_link_nhl_short_names(self):
+        # NHL /best-line keys game sides by SHORT team names
+        # ("Pittsburgh", "St. Louis") while the board uses full
+        # names ("Pittsburgh Penguins", "St. Louis Blues").
+        # A unique prefix match links them; an ambiguous one links
+        # nothing.
+        game_links = {
+            ("moneyline", "Pittsburgh", "draftkings"): {
+                None: "https://dk/nhl-ml-pit"},
+            ("moneyline", "St. Louis", "draftkings"): {
+                None: "https://dk/nhl-ml-stl"},
+            ("spread", "St. Louis", "draftkings"): {
+                -1.5: "https://dk/nhl-spr-stl"},
+            ("spread", "Pittsburgh", "draftkings"): {
+                1.5: "https://dk/nhl-spr-pit"},
+        }
+        ml = {"market": "moneyline", "side": "Pittsburgh Penguins ML"}
+        self.assertEqual(
+            _game_book_link(game_links, ml, "draftkings"),
+            "https://dk/nhl-ml-pit")
+        spr = {"market": "spread", "side": "St. Louis Blues -1.5"}
+        self.assertEqual(
+            _game_book_link(game_links, spr, "draftkings"),
+            "https://dk/nhl-spr-stl")
+        # Ambiguous prefix (both keys prefix-match) -> no link.
+        amb = dict(game_links)
+        amb[("moneyline", "Pittsbur", "draftkings")] = {
+            None: "https://dk/ambiguous"}
+        self.assertIsNone(_game_book_link(amb, ml, "draftkings"))
+
+    def test_prop_dips_below_2pct_keeps_link(self):
+        # Josh Hart at +8.9% got a link; now at +1.5% the link
+        # must survive via carry-forward — no re-fetch needed.
+        row = self._prop_row(best_ev=1.5)
+        key = line_key(row)
+        self.bb._load_prev_links = (
+            lambda now_et, section=None: {key: ("https://dk/prev",
+                                                 "https://fd/prev")})
+        calls, with_link = self._attach([row])
+        self.assertEqual(calls, 0)
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(row.get("dkLink"), "https://dk/prev")
+        self.assertEqual(row.get("fdLink"), "https://fd/prev")
+        self.assertEqual(with_link, 1)
+
+    def test_game_link_key(self):
+        self.assertEqual(
+            _game_link_key({"market": "moneyline",
+                            "side": "New York Knicks ML"}),
+            ("moneyline", "New York Knicks", None))
+        # Team name containing a number parses correctly.
+        self.assertEqual(
+            _game_link_key({"market": "spread",
+                            "side": "Philadelphia 76ers +11.5"}),
+            ("spread", "Philadelphia 76ers", 11.5))
+        self.assertEqual(
+            _game_link_key({"market": "spread",
+                            "side": "Los Angeles Clippers -3.5"}),
+            ("spread", "Los Angeles Clippers", -3.5))
+        self.assertEqual(
+            _game_link_key({"market": "total", "side": "Over 221.5",
+                            "line": 221.5}),
+            ("total", "Over", 221.5))
+        self.assertEqual(
+            _game_link_key({"market": "total", "side": "Under 228.5",
+                            "line": 228.5}),
+            ("total", "Under", 228.5))
+        self.assertIsNone(_game_link_key({"market": "moneyline",
+                                          "side": "No ML here"}))
+        self.assertIsNone(_game_link_key({"market": "other",
+                                          "side": "Over 221.5",
+                                          "line": 221.5}))
 
 
 if __name__ == "__main__":

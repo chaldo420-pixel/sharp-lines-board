@@ -109,7 +109,13 @@ API_URL = os.environ.get(
 # live NBA pushes keep working while subscribers set their
 # toggles. Flip it on only after George has set his toggles and
 # his tags are confirmed (one-line change + push).
-SPORT_FILTER_ENABLED = False
+# FLIPPED ON Dec 3 2026 ~7:30 AM ET: George confirmed he turned NBA
+# on in Settings (and re-did PIN + push subscription after the
+# icon reinstall). Tag confirmation is his word — the OneSignal
+# players API key is a repo secret, not verifiable locally; the
+# next NBA push after 8 AM is the live proof. If he gets no pushes,
+# flip this back off immediately.
+SPORT_FILTER_ENABLED = True
 
 # NHL pushes are built but gated OFF (paper trial, Dec 2 2026).
 # When True, the "nhl" section of board.json is diffed and sent
