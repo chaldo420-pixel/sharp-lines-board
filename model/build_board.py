@@ -653,6 +653,44 @@ def _game_link_key(row):
     return None
 
 
+def _game_book_link(game_links, row, book):
+    """bet_link for one book on a game row, or None.
+
+    Moneyline: the book's entry for the team (no point).
+    Spread/total: the book's MAIN entry for that team/side whose
+    point is closest to the row's line, within 1.5. The row's line
+    is Pinnacle's, and the books' main line often differs by 0.5
+    (Pinnacle -6.0 vs the books' -6.5; Pinnacle total 228.0 vs the
+    books' 227.5) — the closest main entry is the book's line,
+    which is what that book's cell on the board shows. For totals
+    the closest-point rule also picks the game total over team
+    totals (110+ points away).
+    """
+    gk = _game_link_key(row)
+    if not gk:
+        return None
+    market, side_key, point = gk
+    entries = game_links.get((market, side_key, book))
+    if not entries:
+        return None
+    if market == "moneyline":
+        return entries.get(None) or next(iter(entries.values()), None)
+    if point is None:
+        return None
+    best = None
+    best_diff = None
+    for pt, bl in entries.items():
+        if pt is None:
+            continue
+        diff = abs(pt - point)
+        if best_diff is None or diff < best_diff:
+            best_diff = diff
+            best = bl
+    if best is not None and best_diff is not None and best_diff <= 1.5:
+        return best
+    return None
+
+
 def _attach_bet_links(rows, events, counter, date_str, now_et,
                       sport="basketball_nba"):
     """Attach dkLink/fdLink to every prop and game row.
@@ -723,11 +761,8 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
                 fd = prop_links.get((r.get("player"), mk, pt,
                                      r.get("side"), "fanduel"))
             else:  # game row
-                gk = _game_link_key(r)
-                if not gk:
-                    continue
-                dk = game_links.get(gk + ("draftkings",))
-                fd = game_links.get(gk + ("fanduel",))
+                dk = _game_book_link(game_links, r, "draftkings")
+                fd = _game_book_link(game_links, r, "fanduel")
             if dk:
                 r["dkLink"] = dk
             if fd:

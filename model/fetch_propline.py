@@ -281,13 +281,14 @@ def best_line_links(event_id, counter, sport=SPORT):
         side "Over"/"Under", book "draftkings"/"fanduel". Only main
         lines (point set, Over/Under sides) are kept; milestone/alt
         lines are dropped.
-      game_links: (board_market, side_key, point, book) -> bet_link,
+      game_links: (board_market, side_key, book) -> {point: bet_link},
         board_market "moneyline"/"spread"/"total", side_key the team
         name (moneyline/spread) or "Over"/"Under" (total), point None
         for moneyline else the handicap/total float. Only
         line_type == "main" entries are kept (spreads/totals carry
-        many alternates; team totals are "main" too but never match
-        a board game-total row because their point differs).
+        many alternates; team totals are "main" too, so totals carry
+        several points per side — the caller picks the point closest
+        to the board's line, which is the game total).
     Raises RuntimeError on HTTP errors, like _get_json. Verified
     for hockey_nhl Dec 2 2026 (112 prop links on one event, incl.
     goalie_saves).
@@ -310,7 +311,9 @@ def best_line_links(event_id, counter, sport=SPORT):
         if mk in game_market:
             # Game lines: description is "" and h2h has no point.
             # Sides are team names (h2h/spreads) or Over/Under
-            # (totals). Main lines only.
+            # (totals). Main lines only. A (market, side, book)
+            # maps to {point: bet_link} because totals carry the
+            # game total plus team totals as separate main lines.
             for side_name, side in sides.items():
                 if not isinstance(side, dict):
                     continue
@@ -331,8 +334,9 @@ def best_line_links(event_id, counter, sport=SPORT):
                             point = float(point)
                         except (TypeError, ValueError):
                             continue
-                    game_links[(game_market[mk], side_name, point,
-                                book)] = bl
+                    game_links.setdefault(
+                        (game_market[mk], side_name, book),
+                        {})[point] = bl
             continue
         point = ln.get("point")
         if point is None:
