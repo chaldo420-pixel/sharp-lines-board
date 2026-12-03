@@ -653,6 +653,30 @@ def _game_link_key(row):
     return None
 
 
+def _game_team_entries(game_links, market, team, book):
+    """{point: bet_link} for one book + team on a game row.
+
+    Exact team-name match first (NBA /best-line uses full names).
+    Else a unique prefix match (NHL /best-line uses short names:
+    "Pittsburgh" for "Pittsburgh Penguins", "St. Louis" for
+    "St. Louis Blues"). Ambiguous (two keys prefix-match) -> None,
+    so a link never points at the wrong team.
+    """
+    exact = game_links.get((market, team, book))
+    if exact:
+        return exact
+    team_l = team.lower()
+    cands = []
+    for (mk, key, bk), entries in game_links.items():
+        if mk != market or bk != book:
+            continue
+        if team_l.startswith(key.lower()):
+            cands.append(entries)
+    if len(cands) == 1:
+        return cands[0]
+    return None
+
+
 def _game_book_link(game_links, row, book):
     """bet_link for one book on a game row, or None.
 
@@ -670,7 +694,10 @@ def _game_book_link(game_links, row, book):
     if not gk:
         return None
     market, side_key, point = gk
-    entries = game_links.get((market, side_key, book))
+    if market == "total":
+        entries = game_links.get((market, side_key, book))
+    else:
+        entries = _game_team_entries(game_links, market, side_key, book)
     if not entries:
         return None
     if market == "moneyline":
