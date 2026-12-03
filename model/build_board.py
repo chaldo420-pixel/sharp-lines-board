@@ -99,6 +99,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -585,10 +586,10 @@ def _load_prev_links(now_et, section=None):
 
     The checked-out board.json is the cache: links attached on an
     earlier refresh today carry forward, so /best-line is only
-    fetched for events with a qualifying row still missing a link.
+    fetched for events with a row still missing a link.
     A missing file, corrupt JSON, a previous-day snapshot, or rows
-    without links all mean an empty map. Game rows never carry
-    links (props only). section None = top level (NBA); "nhl" =
+    without links all mean an empty map. Prop and game rows alike
+    carry links. section None = top level (NBA); "nhl" =
     the NHL section.
     """
     sec = _section(_read_board(), section)
@@ -613,17 +614,60 @@ def _load_prev_links(now_et, section=None):
     return links
 
 
+_GAME_SIDE_RE = re.compile(r"^(.*?)\s+([+-]?\d+(?:\.\d+)?)$")
+
+
+def _game_link_key(row):
+    """(board_market, side_key, point) for a game row, or None.
+
+    Moneyline: side "{team} ML" -> ("moneyline", team, None).
+    Spread: side "{team} {pt:+.1f}" -> ("spread", team, pt). The
+    regex takes the LAST number, so a team name containing one
+    ("Philadelphia 76ers +11.5") still parses correctly.
+    Total: side "{Over|Under} {pt}", line is the Pinnacle total
+    -> ("total", Over|Under, line).
+    This is the key into the game_links dict from best_line_links.
+    """
+    market = row.get("market")
+    side = row.get("side") or ""
+    if market == "moneyline":
+        if side.endswith(" ML"):
+            return ("moneyline", side[:-3], None)
+        return None
+    if market == "spread":
+        m = _GAME_SIDE_RE.match(side)
+        if not m:
+            return None
+        try:
+            return ("spread", m.group(1), float(m.group(2)))
+        except ValueError:
+            return None
+    if market == "total":
+        parts = side.split(None, 1)
+        if len(parts) != 2 or parts[0] not in ("Over", "Under"):
+            return None
+        try:
+            return ("total", parts[0], float(row.get("line")))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def _attach_bet_links(rows, events, counter, date_str, now_et,
                       sport="basketball_nba"):
-    """Attach dkLink/fdLink to qualifying prop rows. Props only.
+    """Attach dkLink/fdLink to every prop and game row.
 
     Carry forward from the previous same-day board, then fetch
-    /best-line (1 PropLine call per event) for events with a
-    qualifying, non-suppressed prop row still missing both links.
-    A fetched event fills every such row of that event. Fetches
-    are budget-guarded one call at a time and logged to the daily
-    call counter, so the free-tier cap still holds. A failed fetch
-    leaves the rows link-less and the next refresh retries.
+    /best-line (1 PropLine call per event, game + prop markets
+    together) for events with any row still missing both links.
+    A fetched event fills every such row of that event. Prop rows
+    are attached regardless of EV (no _qualifies gate — a row that
+    dips below +2% keeps its link); suppressed prop rows are
+    skipped. Game rows (moneyline/spread/total) have no anchor or
+    EV gate. Fetches are budget-guarded one call at a time and
+    logged to the daily call counter, so the cap still holds. A
+    failed fetch leaves the rows link-less and the next refresh
+    retries.
     Returns (link_calls, rows_with_a_link). `sport` selects the
     prop market map and the /best-line sport key (NHL verified
     Dec 2 2026: /best-line returns bet links for hockey_nhl too).
@@ -638,9 +682,9 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
     prev_links = _load_prev_links(now_et, section=section)
     missing = {}
     for r in rows:
-        if r.get("kind") != "prop":
+        if r.get("kind") not in ("prop", "game"):
             continue
-        if not _qualifies(r, date_str) or r.get("suppressed"):
+        if r.get("kind") == "prop" and r.get("suppressed"):
             continue
         prev = prev_links.get(line_key(r))
         if prev:
@@ -659,23 +703,31 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
                   f"{eid}; {len(ev_rows)} row(s) stay link-less")
             break
         try:
-            links = best_line_links(eid, counter, sport=sport)
+            prop_links, game_links = best_line_links(
+                eid, counter, sport=sport)
         except RuntimeError as exc:
             print(f"BET_LINKS: fetch failed for event {eid}: {exc}")
             continue
         calls += 1
         for r in ev_rows:
-            mk = market_key.get(r.get("market"))
-            if not mk:
-                continue
-            try:
-                pt = float(r.get("line"))
-            except (TypeError, ValueError):
-                continue
-            dk = links.get((r.get("player"), mk, pt, r.get("side"),
-                            "draftkings"))
-            fd = links.get((r.get("player"), mk, pt, r.get("side"),
-                            "fanduel"))
+            if r.get("kind") == "prop":
+                mk = market_key.get(r.get("market"))
+                if not mk:
+                    continue
+                try:
+                    pt = float(r.get("line"))
+                except (TypeError, ValueError):
+                    continue
+                dk = prop_links.get((r.get("player"), mk, pt,
+                                     r.get("side"), "draftkings"))
+                fd = prop_links.get((r.get("player"), mk, pt,
+                                     r.get("side"), "fanduel"))
+            else:  # game row
+                gk = _game_link_key(r)
+                if not gk:
+                    continue
+                dk = game_links.get(gk + ("draftkings",))
+                fd = game_links.get(gk + ("fanduel",))
             if dk:
                 r["dkLink"] = dk
             if fd:

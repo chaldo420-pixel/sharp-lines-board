@@ -268,33 +268,75 @@ def _odds_for_event(event_id, counter, use_filter=True, sport=SPORT):
 
 
 def best_line_links(event_id, counter, sport=SPORT):
-    """bet_link per main prop line for one event, DraftKings/FanDuel.
+    """bet_link per main prop AND game line for one event, DK/FD.
 
-    Calls /best-line?includeLinks=true (1 PropLine call). The
-    response's prices are redacted (null) on the free tier, but
-    bet_link is populated for DK/FD — verified live Dec 1 2026:
-    100/100 main-line rows for each book on a 4-market call.
-    Returns a dict keyed by
-    (player, market_key, point, side, book) -> bet_link, where
-    side is "Over"/"Under" and book is "draftkings"/"fanduel".
-    Only main lines (point set, Over/Under sides) are kept;
-    milestone/alt lines are dropped. Raises RuntimeError on
-    HTTP errors, like _get_json. Verified for hockey_nhl Dec 2
-    2026 (112 links on one event, incl. goalie_saves).
+    Calls /best-line?includeLinks=true (1 PropLine call) with the
+    game markets (h2h/spreads/totals) + the sport's prop markets.
+    The response's prices are redacted (null) on the free tier, but
+    bet_link is populated for DK/FD — verified live Dec 1 2026 for
+    props (100/100 main-line rows per book) and Dec 2 2026 for game
+    lines (h2h/spreads/totals main lines all carry a DK/FD link).
+    Returns (prop_links, game_links):
+      prop_links: (player, market_key, point, side, book) -> bet_link,
+        side "Over"/"Under", book "draftkings"/"fanduel". Only main
+        lines (point set, Over/Under sides) are kept; milestone/alt
+        lines are dropped.
+      game_links: (board_market, side_key, point, book) -> bet_link,
+        board_market "moneyline"/"spread"/"total", side_key the team
+        name (moneyline/spread) or "Over"/"Under" (total), point None
+        for moneyline else the handicap/total float. Only
+        line_type == "main" entries are kept (spreads/totals carry
+        many alternates; team totals are "main" too but never match
+        a board game-total row because their point differs).
+    Raises RuntimeError on HTTP errors, like _get_json. Verified
+    for hockey_nhl Dec 2 2026 (112 prop links on one event, incl.
+    goalie_saves).
     """
     prop_markets = _sport_config(sport)["prop_markets"]
     data = _get_json(
         f"/sports/{sport}/events/{event_id}/best-line",
-        {"markets": ",".join(prop_markets), "includeLinks": "true"},
+        {"markets": ",".join(GAME_MARKETS + prop_markets),
+         "includeLinks": "true"},
         counter)
-    links = {}
+    prop_links = {}
+    game_links = {}
+    game_market = {"h2h": "moneyline", "spreads": "spread",
+                   "totals": "total"}
     for ln in (data.get("lines") or []):
         if not isinstance(ln, dict):
+            continue
+        mk = ln.get("market_key")
+        sides = ln.get("sides") or {}
+        if mk in game_market:
+            # Game lines: description is "" and h2h has no point.
+            # Sides are team names (h2h/spreads) or Over/Under
+            # (totals). Main lines only.
+            for side_name, side in sides.items():
+                if not isinstance(side, dict):
+                    continue
+                for row in side.get("all_prices") or []:
+                    if not isinstance(row, dict):
+                        continue
+                    if row.get("line_type") not in (None, "main"):
+                        continue
+                    book = str(row.get("book") or "").lower()
+                    if book not in ("draftkings", "fanduel"):
+                        continue
+                    bl = row.get("bet_link")
+                    if not bl:
+                        continue
+                    point = ln.get("point")
+                    if point is not None:
+                        try:
+                            point = float(point)
+                        except (TypeError, ValueError):
+                            continue
+                    game_links[(game_market[mk], side_name, point,
+                                book)] = bl
             continue
         point = ln.get("point")
         if point is None:
             continue
-        mk = ln.get("market_key")
         player = ln.get("description")
         if not mk or not player:
             continue
@@ -302,7 +344,6 @@ def best_line_links(event_id, counter, sport=SPORT):
             point = float(point)
         except (TypeError, ValueError):
             continue
-        sides = ln.get("sides") or {}
         for side_name, side in sides.items():
             if side_name not in ("Over", "Under"):
                 continue
@@ -316,7 +357,9 @@ def best_line_links(event_id, counter, sport=SPORT):
                     continue
                 bl = row.get("bet_link")
                 if bl:
-                    links[(player, mk, point, side_name, book)] = bl
+                    prop_links[(player, mk, point, side_name,
+                                book)] = bl
+    return prop_links, game_links
     return links
 
 
