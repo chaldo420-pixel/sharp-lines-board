@@ -253,18 +253,33 @@ class TestProps(unittest.TestCase):
     def test_display_anchor_shows_soft_book_at_median(self):
         # 1 sharp + 2 weight-1 books: when a soft book genuinely
         # sits at the median it DID move the price, so it IS shown.
-        # Kalshi 0.5, Caesars ~0.457, Hard Rock ~0.438: expanded
-        # [0.438, 0.457, 0.5, 0.5] -> median (0.457+0.5)/2.
-        # (Bovada would also sit at 0.457, but it is excluded
-        # from the anchor outright — fitted weights, Nov 20 2026.)
+        # Kalshi 0.5, Caesars ~0.457, Hard Rock ~0.438. With Kalshi
+        # at weight 3 (Dec 6 2026) the expanded list is
+        # [0.438, 0.457, 0.5, 0.5, 0.5] -> median 0.5, so Kalshi
+        # alone sets it here (before the raise, weight 2 gave
+        # [0.438, 0.457, 0.5, 0.5] -> median (0.457+0.5)/2 and
+        # Caesars was shown). (Bovada would also sit at 0.457, but
+        # it is excluded from the anchor outright — fitted weights,
+        # Nov 20 2026.)
         _f, n, _b, flag, display = consensus_fair_prob(
             {"Kalshi": (-110, -110), "Caesars": (110, -130),
              "Hard Rock Bet": (120, -140)})
         self.assertEqual(n, 3)
         self.assertEqual(flag, "sharp anchor")
-        # Display order is canonical anchor order (Kalshi before
-        # Caesars), not alphabetical.
-        self.assertEqual(display, ["Kalshi", "Caesars"])
+        self.assertEqual(display, ["Kalshi"])
+        # A soft book still shows when it genuinely sits at the
+        # median: Kalshi 0.5 plus four weight-1 books all below it
+        # (Caesars 0.457, Hard Rock 0.438, PointsBet 0.468,
+        # Bet365 0.478) -> expanded
+        # [0.438, 0.457, 0.468, 0.478, 0.5, 0.5, 0.5] -> median
+        # 0.478, the highest soft book, which IS shown.
+        _f, n, _b, flag, display = consensus_fair_prob(
+            {"Kalshi": (-110, -110), "Caesars": (110, -130),
+             "Hard Rock Bet": (120, -140), "PointsBet": (105, -125),
+             "Bet365": (100, -120)})
+        self.assertEqual(n, 5)
+        self.assertEqual(flag, "sharp anchor")
+        self.assertEqual(display, ["Bet365"])
 
     def test_display_anchor_two_and_three_sharps(self):
         # Two sharp books at the same price: both set it.
@@ -305,6 +320,23 @@ class TestProps(unittest.TestCase):
         self.assertIn("Pinnacle", anchor_books)
         self.assertAlmostEqual(fair, 0.5, delta=0.01)
         self.assertEqual(display, ["Pinnacle"])
+
+    def test_fitted_weights_kalshi_votes_at_weight_3(self):
+        # Kalshi (Dec 6 2026, George, live): raised 2 -> 3 — it is
+        # the best-calibrated anchor book on the graded set, and at
+        # weight 2 its price could never set the median in a 2-book
+        # anchor (the weight-3 partner's price always won). At
+        # weight 3 a Novig+Kalshi anchor averages the two: Novig
+        # 0.5, Kalshi ~0.543 -> expanded
+        # [0.5, 0.5, 0.5, 0.543, 0.543, 0.543] -> median ~0.521,
+        # display both books.
+        for partner in ("Novig", "ProphetX"):
+            fair, n, _b, flag, display = consensus_fair_prob(
+                {partner: (-110, -110), "Kalshi": (-130, 110)})
+            self.assertEqual(n, 2)
+            self.assertEqual(flag, "thin sharp anchor")
+            self.assertAlmostEqual(fair, 0.5214, delta=0.005)
+            self.assertEqual(sorted(display), ["Kalshi", partner])
 
     def test_fitted_weights_bovada_excluded_from_anchor(self):
         # Bovada is the softest book in the feed (realized 1.10,

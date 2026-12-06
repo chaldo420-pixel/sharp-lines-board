@@ -97,13 +97,20 @@ SHARP_BOOKS = ("pinnacle", "novig", "prophetx", "betonline",
 # calibrated reference (50.1% predicted vs 49.5% actual), thin
 # and late so it only votes where it prices the line — plus
 # Novig (0.37), ProphetX (0.40), BetOnline (0.23), the three
-# sharpest measured books. Weight 2: BookMaker, Circa, Kalshi,
+# sharpest measured books. Weight 2: BookMaker, Circa,
 # Polymarket, Sporttrade (unmeasured in GemFinder's data — kept
 # on prior grounds: sharp books / exchanges). Weight 1:
 # everything else in the anchor. Books not listed here weigh 1.
+# Dec 6 2026 (George, live): Kalshi raised 2 -> 3. On the graded
+# set it is the best-calibrated anchor book (full set 781 lines,
+# 50.6% hit vs 50.7% predicted; slice 66.0% vs 60.1%), and at
+# weight 2 its price could never set the median in a 2-book
+# anchor — the weight-3 partner's price always won. At weight 3
+# a Novig+Kalshi or ProphetX+Kalshi anchor averages the two.
 ANCHOR_WEIGHTS = {
     "pinnacle": 3, "novig": 3, "prophetx": 3, "betonline": 3,
-    "bookmaker": 2, "circa": 2, "kalshi": 2, "polymarket": 2,
+    "kalshi": 3,
+    "bookmaker": 2, "circa": 2, "polymarket": 2,
     "sporttrade": 2,
 }
 
