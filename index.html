@@ -486,8 +486,14 @@
       <label id="labBonusRow" class="hidden">Bonus-bet value %
         <input id="labBonusPct" type="number" min="0" max="100" step="5" value="60">
       </label>
-      <label>Min legs
-        <input id="labMinLegs" type="number" min="2" max="6" step="1" value="3">
+      <label>Number of legs
+        <select id="labLegs">
+          <option value="2">2</option>
+          <option value="3" selected>3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+        </select>
       </label>
       <label>Min odds
         <input id="labMinOdds" type="number" step="5" value="100">
@@ -909,6 +915,24 @@ function renderLabVisibility() {
   var gameRow = $("labGameRow");
   if (gameRow) gameRow.classList.toggle("hidden", mode !== "sgp");
   if (mode === "sgp") labPopulateGames($("labSport") ? $("labSport").value : "nba");
+  // Leg-count picker follows the mode: a plain Parlay can be 2-6 legs,
+  // SGPx/SGP need at least 3 (a pair plus a single, or a 3-leg SGP for
+  // the boost tokens). Rebuild the options so 2 is never offered there.
+  labLegOptions();
+}
+// Leg-count options for the current bet type (see renderLabVisibility).
+function labLegOptions() {
+  var sel = $("labLegs");
+  if (!sel) return;
+  var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var min = (mode === "parlay") ? 2 : 3;
+  var cur = parseInt(sel.value, 10) || 3;
+  if (cur < min) cur = min;
+  if (cur > 6) cur = 6;
+  var html = "";
+  for (var n = min; n <= 6; n++) html += '<option value="' + n + '">' + n + "</option>";
+  sel.innerHTML = html;
+  sel.value = String(cur);
 }
 // Games for the SGP picker, from the loaded board (current sport).
 // "Best game" leaves the choice to the EV ranking.
@@ -1150,7 +1174,11 @@ function runLab() {
   var btype = $("labBoostType") ? $("labBoostType").value : "profit";
   var boostPct = Math.min(100, Math.max(0, Number($("labBoostPct").value) || 0)) / 100;
   var bonusPct = Math.min(100, Math.max(0, Number($("labBonusPct").value) || 0)) / 100;
-  var minLegs = Math.min(6, Math.max(2, parseInt($("labMinLegs").value, 10) || 3));
+  // Exact leg count from the dropdown — the Lab builds only this size,
+  // no "best across sizes" ranking.
+  var nLegs = parseInt($("labLegs").value, 10) || 3;
+  var minN = (mode === "sgpx" || mode === "sgp") ? 3 : 2;
+  nLegs = Math.min(6, Math.max(minN, nLegs));
   var minOdds = Number($("labMinOdds").value);
   if (isNaN(minOdds)) minOdds = 100;
   var sec = sport === "nhl" ? (data.nhl || {}) : data;
@@ -1159,9 +1187,8 @@ function runLab() {
   var boost = (btype === "profit") ? boostPct : 0;
   var nosweat = (btype === "nosweat") ? bonusPct : null;
   var results = [];
-  var counts = mode === "sgpx" ? [3, 4, 5, 6] : mode === "sgp" ? [3, 4, 5, 6] : [2, 3, 4, 5, 6];
+  var counts = [nLegs];
   counts.forEach(function (n) {
-    if (n < minLegs) return;
     if (mode === "sgp" && (!gamePick || gamePick === "best")) {
       // Best game: one candidate per game; the sort below ranks them.
       var games = {};
@@ -1203,17 +1230,10 @@ function runLab() {
   }
   if (out) {
     // SGP "best game" can produce one candidate per game; show the top 4.
-    // But always include the smallest-leg candidate: "min legs" should
-    // mean that size is visible, not cut by the EV ranking (the smallest
-    // parlay almost always scores lowest, so the top-4 cap hid it).
     var shown = results.slice(0, 4);
-    if (results.length > 4) {
-      var smallest = results.reduce(function (a, b) { return (b.n < a.n) ? b : a; }, results[0]);
-      if (shown.indexOf(smallest) === -1) { shown = results.slice(0, 3); shown.push(smallest); }
-    }
     out.innerHTML = shown.length
       ? shown.map(function (r, i) { r.idx = i; return labResultHtml(r, cfg); }).join("")
-      : '<div class="empty">No parlay meets these settings right now \u2014 try fewer min legs, a lower min odds, or a different book / bet type.</div>';
+      : '<div class="empty">No parlay meets these settings right now \u2014 try fewer legs, a lower min odds, or a different book / bet type.</div>';
   }
 }
 
