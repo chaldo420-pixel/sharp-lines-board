@@ -464,7 +464,13 @@
       <label>Bet type
         <select id="labMode">
           <option value="sgpx">SGPx</option>
+          <option value="sgp">SGP</option>
           <option value="parlay">Parlay</option>
+        </select>
+      </label>
+      <label id="labGameRow" class="hidden">Game
+        <select id="labGame">
+          <option value="best">Best game</option>
         </select>
       </label>
       <label>Boost type
@@ -861,8 +867,11 @@ function closeDetail() {
   });
   var labBoostType = $("labBoostType");
   if (labBoostType) labBoostType.addEventListener("change", renderLabVisibility);
+  var labModeSel = $("labMode");
+  if (labModeSel) labModeSel.addEventListener("change", renderLabVisibility);
   var labSportSel = $("labSport");
   if (labSportSel) labSportSel.addEventListener("change", applyLabTheme);
+  if (labSportSel) labSportSel.addEventListener("change", renderLabVisibility);
   renderLabVisibility();
   renderNotifyToggles();
   // Re-apply the stored tags on load (covers a fresh subscription
@@ -895,6 +904,30 @@ function renderLabVisibility() {
   var bonusRow = $("labBonusRow");
   if (boostRow) boostRow.classList.toggle("hidden", type !== "profit");
   if (bonusRow) bonusRow.classList.toggle("hidden", type !== "nosweat");
+  // The game picker only applies to a pure SGP (all legs in one game).
+  var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var gameRow = $("labGameRow");
+  if (gameRow) gameRow.classList.toggle("hidden", mode !== "sgp");
+  if (mode === "sgp") labPopulateGames($("labSport") ? $("labSport").value : "nba");
+}
+// Games for the SGP picker, from the loaded board (current sport).
+// "Best game" leaves the choice to the EV ranking.
+function labPopulateGames(sport) {
+  var sel = $("labGame");
+  if (!sel || !data) return;
+  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var rows = sec.rows || [];
+  var seen = {}, games = [];
+  rows.forEach(function (r) {
+    if (r.game && !seen[r.game]) { seen[r.game] = true; games.push(r.game); }
+  });
+  var cur = sel.value || "best";
+  var html = '<option value="best">Best game</option>';
+  games.forEach(function (g) {
+    html += '<option value="' + g.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '">' + shortGame(g) + "</option>";
+  });
+  sel.innerHTML = html;
+  sel.value = (cur === "best" || seen[cur]) ? cur : "best";
 }
 function labImplied(odds) {
   var n = Number(odds);
@@ -975,6 +1008,22 @@ function labPickSgpx(pool, n) {
   }
   return picked.length === n ? { legs: picked, sgpGame: sgpGame } : { legs: [], sgpGame: null };
 }
+function labPickSgp(pool, game, n) {
+  // Pure same-game parlay: every leg in one game, distinct lines.
+  // The independence product understates the joint fair prob for
+  // same-direction legs and overstates it for opposing ones, so the
+  // EV here is the roughest of the three bet types.
+  var picked = [], used = {};
+  for (var i = 0; i < pool.length && picked.length < n; i++) {
+    var leg = pool[i];
+    if (leg.game !== game) continue;
+    var id = labLineId(leg);
+    if (used[id]) continue;
+    picked.push(leg);
+    used[id] = true;
+  }
+  return picked.length === n ? picked : [];
+}
 function labEv(legs, boost, nosweat) {
   var fair = 1, dec = 1;
   legs.forEach(function (l) { fair *= l.fairProb; dec *= labToDec(l.odds); });
@@ -1033,7 +1082,10 @@ function labStepsHtml(res, cfg) {
     boostStep = "No boost attached \u2014 the edge here is the raw EV, so keep the stake small.";
   }
   var steps = "";
-  if (cfg.mode === "sgpx") {
+  if (cfg.mode === "sgp") {
+    steps += "<li>Open <b>" + shortGame(res.sgpGame) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + res.legs.map(labStepLeg).join("; ") + ".</li>";
+    steps += "<li>Your slip should read <b>SGP</b> \u2014 if it reads Parlay, the SGP toggle was off when you added the legs. Clear it and start over.</li>";
+  } else if (cfg.mode === "sgpx") {
     var pair = res.legs.slice(0, 2).map(labStepLeg).join("; ");
     var singles = res.legs.slice(2).map(labStepLeg).join("; ");
     steps += "<li>Open <b>" + shortGame(res.sgpGame) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + pair + ".</li>";
@@ -1050,7 +1102,7 @@ function labStepsHtml(res, cfg) {
     var combined = labCombinedDkUrl(res.legs);
     if (combined) {
       addAll = '<a class="lab-addall" href="' + labAttrEsc(combined) + '" target="_blank" rel="noopener">Add all ' + res.legs.length + ' legs to DraftKings slip</a>' +
-        '<div class="lab-addall-note">One tap adds every leg \u2014 verified Dec 6. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : "Parlay") + ', then apply your boost token.</div>';
+        '<div class="lab-addall-note">One tap adds every leg \u2014 verified Dec 6. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay") + ', then apply your boost token.</div>';
     }
   } else {
     addAll = '<div class="lab-addall-note">FanDuel takes one selection per link (combined link tested Dec 6, both formats rejected) \u2014 tap each leg below to add it.</div>';
@@ -1065,20 +1117,23 @@ function labResultHtml(res, cfg) {
     ? '<button type="button" class="lab-verdict play" data-lab-steps="labSteps-' + res.idx + '" aria-expanded="false">PLAY</button>'
     : '<span class="lab-verdict skip">SKIP</span>';
   var legsHtml = res.legs.map(function (l, i) {
-    return labLegHtml(l, cfg.mode === "sgpx" && i < 2);
+    return labLegHtml(l, cfg.mode === "sgp" || (cfg.mode === "sgpx" && i < 2));
   }).join("");
+  var modeLabel = cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay";
   var promoLabel = cfg.btype === "none" ? null :
     cfg.btype === "profit" ? "promo EV (" + Math.round(cfg.boostPct * 100) + "% boost)" :
     "promo EV (no-sweat, bonus worth " + Math.round(cfg.bonusPct * 100) + "%)";
   var evLine = "Raw EV <b>" + fmtPct(ev.rawEv * 100) + "</b> per $1" +
     (promoLabel ? " \u00b7 " + promoLabel + " <b>" + fmtPct(ev.promoEv * 100) + "</b> per $1" : "");
   return '<article class="play"><div class="play-top"><div class="left"><h3>' +
-    res.n + "-leg " + (cfg.mode === "sgpx" ? "SGPx" : "Parlay") + " @ " + cfg.book + "</h3>" +
+    res.n + "-leg " + modeLabel + " @ " + cfg.book +
+    (cfg.mode === "sgp" && res.sgpGame ? " \u2014 " + shortGame(res.sgpGame) : "") + "</h3>" +
     legsHtml + "</div>" + verdict + "</div>" +
     '<div class="lab-meta">Combined fair <b>' + fairProbPct(ev.fairProb) + "</b> \u00b7 book odds <b>" +
     fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
     evLine +
     (cfg.mode === "sgpx" ? "<br>SGP-pair EV is approximate: same-game legs are correlated." : "") +
+    (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated." : "") +
     "</div>" + (play ? labStepsHtml(res, cfg) : "") + "</article>";
 }
 function runLab() {
@@ -1091,6 +1146,7 @@ function runLab() {
   var sport = $("labSport") ? $("labSport").value : "nba";
   var book = $("labBook") ? $("labBook").value : "DK";
   var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var gamePick = $("labGame") ? $("labGame").value : "best";
   var btype = $("labBoostType") ? $("labBoostType").value : "profit";
   var boostPct = Math.min(100, Math.max(0, Number($("labBoostPct").value) || 0)) / 100;
   var bonusPct = Math.min(100, Math.max(0, Number($("labBonusPct").value) || 0)) / 100;
@@ -1103,13 +1159,30 @@ function runLab() {
   var boost = (btype === "profit") ? boostPct : 0;
   var nosweat = (btype === "nosweat") ? bonusPct : null;
   var results = [];
-  var counts = mode === "sgpx" ? [3, 4] : [2, 3, 4];
+  var counts = mode === "sgpx" ? [3, 4] : mode === "sgp" ? [3, 4] : [2, 3, 4];
   counts.forEach(function (n) {
     if (n < minLegs) return;
+    if (mode === "sgp" && (!gamePick || gamePick === "best")) {
+      // Best game: one candidate per game; the sort below ranks them.
+      var games = {};
+      pool.forEach(function (l) { games[l.game] = true; });
+      Object.keys(games).forEach(function (g) {
+        var cand = labPickSgp(pool, g, n);
+        if (!cand.length) return;
+        var cev = labEv(cand, boost, nosweat);
+        if (cev.american < minOdds) return;
+        var cscore = (btype === "none") ? cev.rawEv : cev.promoEv;
+        results.push({ n: n, legs: cand, sgpGame: g, ev: cev, score: cscore });
+      });
+      return;
+    }
     var picked, sgpGame = null;
     if (mode === "sgpx") {
       var r = labPickSgpx(pool, n);
       picked = r.legs; sgpGame = r.sgpGame;
+    } else if (mode === "sgp") {
+      picked = labPickSgp(pool, gamePick, n);
+      sgpGame = gamePick;
     } else {
       picked = labPickParlay(pool, n);
     }
@@ -1129,8 +1202,10 @@ function runLab() {
       (results.length === 1 ? "" : "s") + " meet the min odds.";
   }
   if (out) {
-    out.innerHTML = results.length
-      ? results.map(function (r, i) { r.idx = i; return labResultHtml(r, cfg); }).join("")
+    // SGP "best game" can produce one candidate per game; show the top 4.
+    var shown = results.slice(0, 4);
+    out.innerHTML = shown.length
+      ? shown.map(function (r, i) { r.idx = i; return labResultHtml(r, cfg); }).join("")
       : '<div class="empty">No parlay meets these settings right now \u2014 try fewer min legs, a lower min odds, or a different book / bet type.</div>';
   }
 }
