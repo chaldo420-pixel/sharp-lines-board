@@ -1160,6 +1160,20 @@ function labResultHtml(res, cfg) {
     (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated." : "") +
     "</div>" + (play ? labStepsHtml(res, cfg) : "") + "</article>";
 }
+// Build ONE candidate of size n from a pool (null when the pool can't
+// fill it). Reused for the base slip and for its alternates.
+function labBuildSingle(pool, mode, gamePick, n) {
+  if (mode === "sgpx") {
+    var r = labPickSgpx(pool, n);
+    return r.legs.length === n ? { legs: r.legs, sgpGame: r.sgpGame } : null;
+  }
+  if (mode === "sgp") {
+    var p = labPickSgp(pool, gamePick, n);
+    return p.length === n ? { legs: p, sgpGame: gamePick } : null;
+  }
+  var q = labPickParlay(pool, n);
+  return q.length === n ? { legs: q, sgpGame: null } : null;
+}
 function runLab() {
   var status = $("labStatus");
   var out = $("labResults");
@@ -1203,21 +1217,32 @@ function runLab() {
       });
       return;
     }
-    var picked, sgpGame = null;
-    if (mode === "sgpx") {
-      var r = labPickSgpx(pool, n);
-      picked = r.legs; sgpGame = r.sgpGame;
-    } else if (mode === "sgp") {
-      picked = labPickSgp(pool, gamePick, n);
-      sgpGame = gamePick;
-    } else {
-      picked = labPickParlay(pool, n);
-    }
-    if (!picked || picked.length !== n) return;
-    var ev = labEv(picked, boost, nosweat);
-    if (ev.american < minOdds) return; // min total odds
-    var score = (btype === "none") ? ev.rawEv : ev.promoEv;
-    results.push({ n: n, legs: picked, sgpGame: sgpGame, ev: ev, score: score });
+    var base = labBuildSingle(pool, mode, gamePick, n);
+    if (!base) return;
+    // Alternates: rebuild once with each base leg excluded, so the Lab
+    // shows up to 4 distinct slips of the requested size instead of one.
+    // Each alternate swaps exactly one leg for the next-best unused leg.
+    var cands = [base];
+    base.legs.forEach(function (leg) {
+      var sub = pool.filter(function (l) { return labLineId(l) !== labLineId(leg); });
+      var alt = labBuildSingle(sub, mode, gamePick, n);
+      if (alt) cands.push(alt);
+    });
+    cands.forEach(function (c) {
+      var ev = labEv(c.legs, boost, nosweat);
+      if (ev.american < minOdds) return; // min total odds
+      var score = (btype === "none") ? ev.rawEv : ev.promoEv;
+      results.push({ n: n, legs: c.legs, sgpGame: c.sgpGame, ev: ev, score: score });
+    });
+  });
+  // Dedup identical leg sets (two exclusions can rebuild the same slip),
+  // then rank by promo EV and show the top 4.
+  var seenKeys = {};
+  results = results.filter(function (r) {
+    var k = r.legs.map(labLineId).sort().join("|");
+    if (seenKeys[k]) return false;
+    seenKeys[k] = true;
+    return true;
   });
   results.sort(function (a, b) { return b.score - a.score; });
   var cfg = { sport: sport, book: book, mode: mode, btype: btype, boostPct: boostPct, bonusPct: bonusPct };
