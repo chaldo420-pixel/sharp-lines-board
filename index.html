@@ -351,6 +351,12 @@
   }
   .lab-verdict.play { color: #0b120e; background: var(--accent); }
   .lab-verdict.skip { color: var(--dim); border: 1px solid var(--border); }
+  button.lab-verdict.play { cursor: pointer; border: none; font-family: inherit; }
+  .lab-steps { display: none; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; line-height: 1.55; color: var(--text); background: var(--surface); }
+  .lab-steps.open { display: block; }
+  .lab-steps .lab-steps-title { font-weight: 800; margin-bottom: 4px; }
+  .lab-steps ol { margin: 0; padding-left: 18px; }
+  .lab-steps li { margin-top: 2px; }
   /* Lab view: the board sections hide; the lab section shows. */
   main.lab-active .chips-label,
   main.lab-active #chips,
@@ -831,6 +837,25 @@ function closeDetail() {
   // that apply to it; the sport select recolors the lab accent.
   var labFindBtn = $("labFindBtn");
   if (labFindBtn) labFindBtn.addEventListener("click", runLab);
+  // PLAY is a real button: tapping it expands the "How to place this"
+  // steps for that result. One delegated listener on #labResults, same
+  // pattern as the Rest rows.
+  var labResultsEl = $("labResults");
+  if (labResultsEl) labResultsEl.addEventListener("click", function (e) {
+    var t = e.target;
+    while (t && t !== labResultsEl) {
+      if (t.getAttribute && t.getAttribute("data-lab-steps")) {
+        var steps = document.getElementById(t.getAttribute("data-lab-steps"));
+        if (steps) {
+          var open = steps.classList.toggle("open");
+          t.textContent = open ? "CLOSE" : "PLAY";
+          t.setAttribute("aria-expanded", open ? "true" : "false");
+        }
+        return;
+      }
+      t = t.parentNode;
+    }
+  });
   var labBoostType = $("labBoostType");
   if (labBoostType) labBoostType.addEventListener("change", renderLabVisibility);
   var labSportSel = $("labSport");
@@ -962,12 +987,42 @@ function labLegHtml(l, isSgp) {
     " \u00b7 fair " + fairProbPct(l.fairProb) +
     (isSgp ? '<span class="sgp-tag">SGP</span>' : "") + "</div>";
 }
+function labStepLeg(l) {
+  var line = (l.line !== null && l.line !== undefined) ? " " + l.line : "";
+  return shortGame(l.game) + " \u2014 " + l.player + " " + l.market + " " + l.side + line + " @ " + fmtAmerican(l.odds);
+}
+function labStepsHtml(res, cfg) {
+  var bookName = cfg.book === "DK" ? "DraftKings" : "FanDuel";
+  var boostStep;
+  if (cfg.btype === "profit") {
+    boostStep = "Apply your <b>" + Math.round(cfg.boostPct * 100) + "% profit boost</b> token in Rewards before placing.";
+  } else if (cfg.btype === "nosweat") {
+    boostStep = "Apply your <b>no-sweat</b> token in Rewards before placing.";
+  } else {
+    boostStep = "No boost attached \u2014 the edge here is the raw EV, so keep the stake small.";
+  }
+  var steps = "";
+  if (cfg.mode === "sgpx") {
+    var pair = res.legs.slice(0, 2).map(labStepLeg).join("; ");
+    var singles = res.legs.slice(2).map(labStepLeg).join("; ");
+    steps += "<li>Open <b>" + shortGame(res.sgpGame) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + pair + ".</li>";
+    if (singles) steps += "<li>Add: " + singles + ".</li>";
+    steps += "<li>Your slip should read <b>SGPx</b> \u2014 if it reads Parlay, the SGP toggle was off when you added the same-game legs. Clear it and start over.</li>";
+  } else {
+    steps += "<li>Add each leg from its game in the " + bookName + " app: " + res.legs.map(labStepLeg).join("; ") + ".</li>";
+    steps += "<li>Your slip should read <b>Parlay</b>.</li>";
+  }
+  steps += "<li>" + boostStep + "</li>";
+  steps += "<li>Stake small \u2014 the token's max is shown on the token itself. Odds move fast: if a leg's price changed, re-run Find parlays.</li>";
+  return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div><ol>' + steps + "</ol></div>";
+}
 function labResultHtml(res, cfg) {
   var ev = res.ev;
   var score = res.score;
   var play = score > 0;
-  var verdict = '<span class="lab-verdict ' + (play ? "play" : "skip") + '">' +
-    (play ? "PLAY" : "SKIP") + "</span>";
+  var verdict = play
+    ? '<button type="button" class="lab-verdict play" data-lab-steps="labSteps-' + res.idx + '" aria-expanded="false">PLAY</button>'
+    : '<span class="lab-verdict skip">SKIP</span>';
   var legsHtml = res.legs.map(function (l, i) {
     return labLegHtml(l, cfg.mode === "sgpx" && i < 2);
   }).join("");
@@ -983,7 +1038,7 @@ function labResultHtml(res, cfg) {
     fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
     evLine +
     (cfg.mode === "sgpx" ? "<br>SGP-pair EV is approximate: same-game legs are correlated." : "") +
-    "</div></article>";
+    "</div>" + (play ? labStepsHtml(res, cfg) : "") + "</article>";
 }
 function runLab() {
   var status = $("labStatus");
@@ -1034,7 +1089,7 @@ function runLab() {
   }
   if (out) {
     out.innerHTML = results.length
-      ? results.map(function (r) { return labResultHtml(r, cfg); }).join("")
+      ? results.map(function (r, i) { r.idx = i; return labResultHtml(r, cfg); }).join("")
       : '<div class="empty">No parlay meets these settings right now \u2014 try fewer min legs, a lower min odds, or a different book / bet type.</div>';
   }
 }
