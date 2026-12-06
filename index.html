@@ -322,6 +322,45 @@
 
   .footer { font-size: 12px; color: var(--dim); margin-top: 32px; line-height: 1.5; }
   .hidden { display: none !important; }
+
+  /* --- Parlay Lab (Dec 6 2026, experimental) --- */
+  .lab-badge {
+    flex-shrink: 0; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+    color: var(--warn); border: 1px solid var(--warn); white-space: nowrap; letter-spacing: 0.5px;
+  }
+  .lab-note { margin-top: 12px; }
+  .lab-note p { font-size: 13px; }
+  .lab-controls {
+    margin-top: 16px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+  }
+  .lab-controls label { font-size: 13px; font-weight: 600; color: var(--dim); display: block; }
+  .lab-controls select,
+  .lab-controls input[type="number"] {
+    display: block; width: 100%; margin-top: 4px; border-radius: 8px; padding: 8px 10px;
+    font-size: 15px; font-weight: 600; background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); font-family: inherit; min-height: 2.25rem;
+  }
+  .lab-find { margin-top: 16px; }
+  .lab-leg { font-size: 14px; color: var(--text); margin-top: 2px; line-height: 1.4; }
+  .lab-leg .sgp-tag { font-size: 11px; font-weight: 700; color: var(--accent); margin-left: 6px; }
+  .lab-meta { font-size: 14px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+  .lab-meta b { color: var(--text); }
+  .lab-verdict {
+    flex-shrink: 0; font-size: 13px; font-weight: 800; padding: 5px 10px; border-radius: 999px;
+    white-space: nowrap;
+  }
+  .lab-verdict.play { color: #0b120e; background: var(--accent); }
+  .lab-verdict.skip { color: var(--dim); border: 1px solid var(--border); }
+  /* Lab view: the board sections hide; the lab section shows. */
+  main.lab-active .chips-label,
+  main.lab-active #chips,
+  main.lab-active #plays,
+  main.lab-active #filterRow,
+  main.lab-active #restSection,
+  main.lab-active #flaggedSection,
+  main.lab-active #tappedPush,
+  main.lab-active .section-head { display: none !important; }
+  #labSection .section-head { display: flex !important; }
 </style>
 </head>
 <body>
@@ -389,6 +428,59 @@
       <h2 class="rest flagged-head" id="flaggedHeading">Flagged &mdash; line differs</h2>
     </div>
     <div class="rows" id="flagged"></div>
+  </div>
+
+  <div id="labSection" class="hidden">
+    <div class="section-head">
+      <h2>Parlay Lab</h2>
+      <span class="lab-badge">EXPERIMENTAL</span>
+    </div>
+    <p class="section-sub">Paper only &mdash; build parlays from today&rsquo;s board lines and see the model&rsquo;s EV before any promo. Nothing here is a bet.</p>
+    <div class="explainer lab-note">
+      <p>EV is model-estimated. Same-game legs are correlated and the model does not price that &mdash; same-direction pairs make the estimate conservative. Fair-price errors multiply across legs, so a boost is the cushion, not the edge alone. A slip with one leg per game is a regular parlay, not an SGPx: an SGPx needs two legs from the same game, and SGP-only boosts will not apply to a regular parlay.</p>
+    </div>
+    <div class="lab-controls">
+      <label>Sport
+        <select id="labSport">
+          <option value="nba">NBA</option>
+          <option value="nhl">NHL</option>
+        </select>
+      </label>
+      <label>Book
+        <select id="labBook">
+          <option value="DK">DraftKings</option>
+          <option value="FD">FanDuel</option>
+        </select>
+      </label>
+      <label>Bet type
+        <select id="labMode">
+          <option value="sgpx">SGPx</option>
+          <option value="parlay">Parlay</option>
+        </select>
+      </label>
+      <label>Boost type
+        <select id="labBoostType">
+          <option value="profit">Profit boost</option>
+          <option value="nosweat">No-sweat</option>
+          <option value="none">None</option>
+        </select>
+      </label>
+      <label id="labBoostRow">Boost %
+        <input id="labBoostPct" type="number" min="0" max="100" step="5" value="30">
+      </label>
+      <label id="labBonusRow" class="hidden">Bonus-bet value %
+        <input id="labBonusPct" type="number" min="0" max="100" step="5" value="60">
+      </label>
+      <label>Min legs
+        <input id="labMinLegs" type="number" min="2" max="4" step="1" value="3">
+      </label>
+      <label>Min odds
+        <input id="labMinOdds" type="number" step="5" value="100">
+      </label>
+    </div>
+    <button id="labFindBtn" class="save-btn lab-find" type="button">Find parlays</button>
+    <p class="section-sub" id="labStatus"></p>
+    <div class="plays" id="labResults"></div>
   </div>
 
   <p class="footer">Game lines: Pinnacle no-vig vs DraftKings / FanDuel at the same line only &mdash; a different number is a different bet. Props: consensus fair price excluding both books. Alt lines are not on this board. Fair prices from Pinnacle (game lines) and a sharp-book consensus (props). PIN is casual protection only.</p>
@@ -459,7 +551,8 @@ var SHORT_NAMES = {
 };
 var SPORT_TABS = [
   { id: "nba", label: "NBA" },
-  { id: "nhl", label: "NHL" }
+  { id: "nhl", label: "NHL" },
+  { id: "lab", label: "Parlay Lab" }
 ];
 
 var data = null;
@@ -733,11 +826,218 @@ function closeDetail() {
   });
   var banner = $("notifyBanner");
   if (banner) banner.addEventListener("click", openSettings);
+  // Parlay Lab controls (Dec 6 2026): Find runs the lab against
+  // the loaded board; the boost-type select shows only the inputs
+  // that apply to it; the sport select recolors the lab accent.
+  var labFindBtn = $("labFindBtn");
+  if (labFindBtn) labFindBtn.addEventListener("click", runLab);
+  var labBoostType = $("labBoostType");
+  if (labBoostType) labBoostType.addEventListener("change", renderLabVisibility);
+  var labSportSel = $("labSport");
+  if (labSportSel) labSportSel.addEventListener("change", applyLabTheme);
+  renderLabVisibility();
   renderNotifyToggles();
   // Re-apply the stored tags on load (covers a fresh subscription
   // and tags lost when the home-screen app was re-added).
   applyNotifyTags();
 })();
+
+// --- Parlay Lab (Dec 6 2026, experimental) ---
+// Client-side port of parlay_builder.py: the same math, run in the
+// browser against the board data already loaded in `data`
+// (NBA: data.rows, NHL: data.nhl.rows). Nothing here places a bet,
+// touches the model, or changes pushes — it only recommends when
+// the promo-adjusted EV is positive (raw EV when boost type is
+// None), and everything else is paper.
+function applyLabTheme() {
+  // The lab has its own sport selector, so the accent follows it
+  // while the lab tab is active (NBA orange / NHL ice-blue).
+  try {
+    var sel = $("labSport");
+    document.body.classList.toggle("sport-nhl", !!sel && sel.value === "nhl");
+  } catch (e) {}
+}
+function renderLabVisibility() {
+  // Bonus-bet value only applies to No-sweat; boost % only to a
+  // profit boost. The other row hides so the inputs can't be
+  // misread as applying to the wrong boost type.
+  var bt = $("labBoostType");
+  var type = bt ? bt.value : "profit";
+  var boostRow = $("labBoostRow");
+  var bonusRow = $("labBonusRow");
+  if (boostRow) boostRow.classList.toggle("hidden", type !== "profit");
+  if (bonusRow) bonusRow.classList.toggle("hidden", type !== "nosweat");
+}
+function labImplied(odds) {
+  var n = Number(odds);
+  if (n < 0) return -n / (-n + 100);
+  return 100 / (n + 100);
+}
+function labToDec(odds) {
+  var n = Number(odds);
+  if (n > 0) return 1 + n / 100;
+  return 1 + 100 / Math.abs(n);
+}
+function labDecToAm(dec) {
+  if (dec >= 2) return Math.round((dec - 1) * 100);
+  return Math.round(-100 / (dec - 1));
+}
+function labLegs(rows, book) {
+  var key = book === "DK" ? "dk" : "fd";
+  var legs = [];
+  rows.forEach(function (r) {
+    if (r.kind !== "prop") return;
+    var fp = r.fairProb, odds = r[key];
+    if (fp === null || fp === undefined || odds === null || odds === undefined) return;
+    fp = Number(fp); odds = Number(odds);
+    if (isNaN(fp) || isNaN(odds) || fp <= 0.05 || fp >= 0.95) return;
+    legs.push({
+      game: r.game, player: r.player, market: r.market, side: r.side,
+      line: r.line, book: book, odds: odds, fairProb: fp,
+      edge: fp - labImplied(odds)
+    });
+  });
+  legs.sort(function (a, b) { return b.edge - a.edge; });
+  return legs;
+}
+function labLineId(l) { return l.game + "|" + l.player + "|" + l.market + "|" + l.line; }
+function labPickParlay(pool, n) {
+  var picked = [], games = {}, used = {};
+  for (var i = 0; i < pool.length && picked.length < n; i++) {
+    var leg = pool[i];
+    var id = labLineId(leg);
+    if (games[leg.game] || used[id]) continue;
+    picked.push(leg);
+    games[leg.game] = true;
+    used[id] = true;
+  }
+  return picked.length === n ? picked : [];
+}
+function labPickSgpx(pool, n) {
+  // Best same-game pair (the SGP) + best singles from other games.
+  // Pair ranking is the sum of the two legs' edges; same-direction
+  // pairs get a small tiebreak because their joint fair prob is
+  // understated by the independence product (conservative).
+  if (n < 3) return { legs: [], sgpGame: null };
+  var byGame = {};
+  pool.forEach(function (l) { (byGame[l.game] = byGame[l.game] || []).push(l); });
+  var bestPair = null, bestScore = null;
+  Object.keys(byGame).forEach(function (game) {
+    var legs = byGame[game];
+    for (var i = 0; i < legs.length; i++) {
+      for (var j = i + 1; j < legs.length; j++) {
+        var a = legs[i], b = legs[j];
+        if (labLineId(a) === labLineId(b)) continue;
+        var score = a.edge + b.edge + (a.side === b.side ? 0.005 : 0);
+        if (bestScore === null || score > bestScore) { bestScore = score; bestPair = [a, b]; }
+      }
+    }
+  });
+  if (!bestPair) return { legs: [], sgpGame: null };
+  var sgpGame = bestPair[0].game;
+  var picked = bestPair.slice();
+  var used = {};
+  picked.forEach(function (l) { used[labLineId(l)] = true; });
+  for (var k = 0; k < pool.length && picked.length < n; k++) {
+    var leg = pool[k];
+    if (leg.game === sgpGame || used[labLineId(leg)]) continue;
+    picked.push(leg);
+    used[labLineId(leg)] = true;
+  }
+  return picked.length === n ? { legs: picked, sgpGame: sgpGame } : { legs: [], sgpGame: null };
+}
+function labEv(legs, boost, nosweat) {
+  var fair = 1, dec = 1;
+  legs.forEach(function (l) { fair *= l.fairProb; dec *= labToDec(l.odds); });
+  var raw = fair * dec - 1;
+  var winProfit = (dec - 1) * (1 + (boost || 0));
+  var loss = (nosweat === null || nosweat === undefined) ? 1 : (1 - nosweat);
+  var promo = fair * winProfit - (1 - fair) * loss;
+  return { fairProb: fair, decimal: dec, american: labDecToAm(dec), rawEv: raw, promoEv: promo };
+}
+function labLegHtml(l, isSgp) {
+  var line = (l.line !== null && l.line !== undefined) ? " " + l.line : "";
+  return '<div class="lab-leg">' + shortGame(l.game) + " \u2014 " + l.player + " " +
+    l.market + " " + l.side + line + " @ " + fmtAmerican(l.odds) +
+    " \u00b7 fair " + fairProbPct(l.fairProb) +
+    (isSgp ? '<span class="sgp-tag">SGP</span>' : "") + "</div>";
+}
+function labResultHtml(res, cfg) {
+  var ev = res.ev;
+  var score = res.score;
+  var play = score > 0;
+  var verdict = '<span class="lab-verdict ' + (play ? "play" : "skip") + '">' +
+    (play ? "PLAY" : "SKIP") + "</span>";
+  var legsHtml = res.legs.map(function (l, i) {
+    return labLegHtml(l, cfg.mode === "sgpx" && i < 2);
+  }).join("");
+  var promoLabel = cfg.btype === "none" ? null :
+    cfg.btype === "profit" ? "promo EV (" + Math.round(cfg.boostPct * 100) + "% boost)" :
+    "promo EV (no-sweat, bonus worth " + Math.round(cfg.bonusPct * 100) + "%)";
+  var evLine = "Raw EV <b>" + fmtPct(ev.rawEv * 100) + "</b> per $1" +
+    (promoLabel ? " \u00b7 " + promoLabel + " <b>" + fmtPct(ev.promoEv * 100) + "</b> per $1" : "");
+  return '<article class="play"><div class="play-top"><div class="left"><h3>' +
+    res.n + "-leg " + (cfg.mode === "sgpx" ? "SGPx" : "Parlay") + " @ " + cfg.book + "</h3>" +
+    legsHtml + "</div>" + verdict + "</div>" +
+    '<div class="lab-meta">Combined fair <b>' + fairProbPct(ev.fairProb) + "</b> \u00b7 book odds <b>" +
+    fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
+    evLine +
+    (cfg.mode === "sgpx" ? "<br>SGP-pair EV is approximate: same-game legs are correlated." : "") +
+    "</div></article>";
+}
+function runLab() {
+  var status = $("labStatus");
+  var out = $("labResults");
+  if (!data) {
+    if (status) status.textContent = "Board hasn't loaded yet — try again in a moment.";
+    return;
+  }
+  var sport = $("labSport") ? $("labSport").value : "nba";
+  var book = $("labBook") ? $("labBook").value : "DK";
+  var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var btype = $("labBoostType") ? $("labBoostType").value : "profit";
+  var boostPct = Math.min(100, Math.max(0, Number($("labBoostPct").value) || 0)) / 100;
+  var bonusPct = Math.min(100, Math.max(0, Number($("labBonusPct").value) || 0)) / 100;
+  var minLegs = Math.min(4, Math.max(2, parseInt($("labMinLegs").value, 10) || 3));
+  var minOdds = Number($("labMinOdds").value);
+  if (isNaN(minOdds)) minOdds = 100;
+  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var rows = sec.rows || [];
+  var pool = labLegs(rows, book);
+  var boost = (btype === "profit") ? boostPct : 0;
+  var nosweat = (btype === "nosweat") ? bonusPct : null;
+  var results = [];
+  var counts = mode === "sgpx" ? [3, 4] : [2, 3, 4];
+  counts.forEach(function (n) {
+    if (n < minLegs) return;
+    var picked, sgpGame = null;
+    if (mode === "sgpx") {
+      var r = labPickSgpx(pool, n);
+      picked = r.legs; sgpGame = r.sgpGame;
+    } else {
+      picked = labPickParlay(pool, n);
+    }
+    if (!picked || picked.length !== n) return;
+    var ev = labEv(picked, boost, nosweat);
+    if (ev.american < minOdds) return; // min total odds
+    var score = (btype === "none") ? ev.rawEv : ev.promoEv;
+    results.push({ n: n, legs: picked, sgpGame: sgpGame, ev: ev, score: score });
+  });
+  results.sort(function (a, b) { return b.score - a.score; });
+  var cfg = { sport: sport, book: book, mode: mode, btype: btype, boostPct: boostPct, bonusPct: bonusPct };
+  if (status) {
+    var snap = "";
+    try { snap = String(sec.snapshotAt || data.snapshotAt || "").slice(11, 16); } catch (e) {}
+    status.textContent = "Built from the " + (snap ? snap + " ET" : "latest") + " snapshot \u00b7 " +
+      pool.length + " " + book + " prop legs priced \u00b7 " + results.length + " candidate" +
+      (results.length === 1 ? "" : "s") + " meet the min odds.";
+  }
+  if (out) {
+    out.innerHTML = results.length
+      ? results.map(function (r) { return labResultHtml(r, cfg); }).join("")
+      : '<div class="empty">No parlay meets these settings right now \u2014 try fewer min legs, a lower min odds, or a different book / bet type.</div>';
+  }
+}
 
 function $(id) { return document.getElementById(id); }
 
@@ -1014,10 +1314,14 @@ function render() {
       b.addEventListener("click", function () {
         if (activeSport === t.id) return;
         activeSport = t.id;
-        activeGame = "all"; // games differ per sport
-        activeRestGame = "all"; // games differ per sport
-        activePropKind = "all"; // markets differ per sport
-        try { localStorage.setItem("sl-sport", activeSport); } catch (e) {}
+        if (t.id !== "lab") {
+          // Lab is a view, not a sport: it never becomes the
+          // persisted sport and never resets the board filters.
+          activeGame = "all"; // games differ per sport
+          activeRestGame = "all"; // games differ per sport
+          activePropKind = "all"; // markets differ per sport
+          try { localStorage.setItem("sl-sport", activeSport); } catch (e) {}
+        }
         render();
       });
       sportTabs.appendChild(b);
@@ -1029,6 +1333,23 @@ function render() {
       ? "Tonight\u2019s board \u2014 NHL \u00b7 DraftKings + FanDuel"
       : "Tonight\u2019s board \u2014 NBA \u00b7 DraftKings + FanDuel";
   }
+
+  // Parlay Lab tab (Dec 6 2026, experimental): the board sections
+  // hide behind the lab-active class on <main> (see the CSS) and
+  // the lab reads the same loaded board data. Nothing below runs
+  // in lab mode, so a 5-min auto-refresh never wipes lab results.
+  var mainEl = document.querySelector("main");
+  var labSec = $("labSection");
+  if (activeSport === "lab") {
+    if (mainEl) mainEl.classList.add("lab-active");
+    if (labSec) labSec.classList.remove("hidden");
+    if (boardTitle) boardTitle.textContent = "Parlay Lab \u2014 experimental \u00b7 DraftKings + FanDuel";
+    applyLabTheme();
+    renderLabVisibility();
+    return;
+  }
+  if (mainEl) mainEl.classList.remove("lab-active");
+  if (labSec) labSec.classList.add("hidden");
 
   // tapped push (?push=<batchId>): show exactly the lines from the
   // notification that was tapped, so they don't vanish with it —
