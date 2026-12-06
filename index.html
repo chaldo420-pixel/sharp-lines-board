@@ -1203,7 +1203,14 @@ function runLab() {
   }
   if (out) {
     // SGP "best game" can produce one candidate per game; show the top 4.
+    // But always include the smallest-leg candidate: "min legs" should
+    // mean that size is visible, not cut by the EV ranking (the smallest
+    // parlay almost always scores lowest, so the top-4 cap hid it).
     var shown = results.slice(0, 4);
+    if (results.length > 4) {
+      var smallest = results.reduce(function (a, b) { return (b.n < a.n) ? b : a; }, results[0]);
+      if (shown.indexOf(smallest) === -1) { shown = results.slice(0, 3); shown.push(smallest); }
+    }
     out.innerHTML = shown.length
       ? shown.map(function (r, i) { r.idx = i; return labResultHtml(r, cfg); }).join("")
       : '<div class="empty">No parlay meets these settings right now \u2014 try fewer min legs, a lower min odds, or a different book / bet type.</div>';
