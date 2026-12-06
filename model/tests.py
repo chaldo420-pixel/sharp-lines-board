@@ -1628,7 +1628,7 @@ class TestNhlPushGate(unittest.TestCase):
     def test_nhl_diff_crossed(self):
         import send_push_alerts as spa
         old = self._row(best_ev=3.0, fair=0.53)
-        new_r = self._row(best_ev=6.0, fair=0.60)
+        new_r = self._row(best_ev=11.0, fair=0.62)
         k = self._key(new_r)
         prev = self._board([], [], nhl_rows=[old], nhl_flagged=[k])
         new = self._board([], [], nhl_rows=[new_r], nhl_flagged=[k])
@@ -1636,6 +1636,21 @@ class TestNhlPushGate(unittest.TestCase):
             prev["nhl"], new["nhl"], "2026-12-02")
         self.assertEqual(len(alerts), 1)
         self.assertEqual(stats["crossedAlerts"], 1)
+
+    def test_nhl_diff_crossed_below_strict_bar_never_alerts(self):
+        # Dec 6 2026: crossed lines need fairProb >= 0.60 AND bestEv >=
+        # 10.0. A line that crosses into the normal slice (0.60 / +6%)
+        # but not the strict bar must not alert.
+        import send_push_alerts as spa
+        old = self._row(best_ev=3.0, fair=0.53)
+        new_r = self._row(best_ev=6.0, fair=0.60)
+        k = self._key(new_r)
+        prev = self._board([], [], nhl_rows=[old], nhl_flagged=[k])
+        new = self._board([], [], nhl_rows=[new_r], nhl_flagged=[k])
+        alerts, _records, _keys, stats = spa.compute_alerts(
+            prev["nhl"], new["nhl"], "2026-12-02")
+        self.assertEqual(alerts, [])
+        self.assertEqual(stats["crossedAlerts"], 0)
 
     def test_nhl_diff_below_slice_never_alerts(self):
         import send_push_alerts as spa

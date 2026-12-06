@@ -25,8 +25,10 @@ watcher, run_watcher.py). Alert kinds mirror the watcher:
   - first-flag: lineKey in new flaggedToday but not in old flaggedToday,
     with in-slice values in the new snapshot.
   - crossed-into-slice: lineKey in old flaggedToday (flagged earlier today
-    below the slice), in-slice in the new snapshot, and NOT in-slice in the
-    previous snapshot's rows.
+    below the slice), in the STRICT slice in the new snapshot
+    (fairProb >= 0.60 AND bestEv >= 10.0 — Dec 6 2026 review, George:
+    crossed lines were a losing pocket, so crossings need both bars),
+    and NOT in the strict slice in the previous snapshot's rows.
   - FLIP: opposite side of the same line was flagged earlier today
     (row flip/flipSide fields first, else the opposite lineKey in old
     flaggedToday).
@@ -195,6 +197,18 @@ def in_slice(r):
     return (r.get("fairProb") or 0) >= 0.55 and (r.get("bestEv") or 0) >= 5.0
 
 
+# Crossed-into-slice bar (Dec 6 2026 review — George): a line that first
+# flagged BELOW the slice only alerts when it crosses in at fairProb >=
+# 0.60 AND bestEv >= 10.0. First-flag slice lines keep the 0.55 / 5.0 bar.
+# Crossed lines were a losing pocket (58 graded, 24W-29L, -6.88u paper;
+# placed 38 bets, -$17.90 on $75), so the higher bar applies to
+# crossings only. A line that sits in the normal slice without meeting
+# the strict bar stays eligible — it crosses the first time it reaches
+# the strict bar (hence old_in_strict_slice below, not old_in_slice).
+def in_slice_strict(r):
+    return (r.get("fairProb") or 0) >= 0.60 and (r.get("bestEv") or 0) >= 10.0
+
+
 def opposite_key(r):
     """lineKey for the opposite side of the same line, or None."""
     game = r["game"]
@@ -317,8 +331,8 @@ def compute_alerts(prev, new, today):
     for r in prev.get("rows") or []:
         if r.get("gameDate") == today:
             old_rows[line_key(r)] = r
-    old_in_slice = {k for k, r in old_rows.items()
-                    if qualifies(r, today) and in_slice(r)}
+    old_in_strict_slice = {k for k, r in old_rows.items()
+                    if qualifies(r, today) and in_slice_strict(r)}
     pushed_today = {k for k in (prev.get("pushedToday") or [])
                     if k.startswith(today + "|")}
 
@@ -345,15 +359,19 @@ def compute_alerts(prev, new, today):
         pushed_keys.append(k)
         kinds["first-flag"] += 1
 
-    # (ii) crossed-into-slice lines — in new-rows order (deterministic)
+    # (ii) crossed-into-slice lines — in new-rows order (deterministic).
+    # Restricted bar (Dec 6 2026): only crosses at fairProb >= 0.60 AND
+    # bestEv >= 10.0 alert. A line that sat in the normal slice last
+    # snapshot without meeting the strict bar is NOT "already in" — it
+    # stays eligible until it reaches the strict bar.
     for r in new.get("rows") or []:
         k = line_key(r)
         if k not in old_flagged:
             continue
-        if k not in new_rows or not in_slice(new_rows[k]):
+        if k not in new_rows or not in_slice_strict(new_rows[k]):
             continue
-        if k in old_in_slice:
-            continue  # was already in-slice last snapshot; already pushed
+        if k in old_in_strict_slice:
+            continue  # was already in the strict slice last snapshot; already pushed
         if k in pushed_today:
             continue  # already pushed today; push is once per day
         text = fmt_alert(r, crossed=True)
