@@ -357,6 +357,9 @@
   .lab-steps .lab-steps-title { font-weight: 800; margin-bottom: 4px; }
   .lab-steps ol { margin: 0; padding-left: 18px; }
   .lab-steps li { margin-top: 2px; }
+  .lab-steps a { color: var(--accent); }
+  .lab-addall { display: inline-block; margin: 6px 0 2px; padding: 9px 14px; border-radius: 999px; background: var(--accent); color: #0b120e; font-weight: 800; font-size: 14px; text-decoration: none; }
+  .lab-addall-note { font-size: 13px; color: var(--dim); margin: 4px 0 6px; line-height: 1.45; }
   /* Lab view: the board sections hide; the lab section shows. */
   main.lab-active .chips-label,
   main.lab-active #chips,
@@ -919,7 +922,8 @@ function labLegs(rows, book) {
     legs.push({
       game: r.game, player: r.player, market: r.market, side: r.side,
       line: r.line, book: book, odds: odds, fairProb: fp,
-      edge: fp - labImplied(odds)
+      edge: fp - labImplied(odds),
+      link: r[book === "DK" ? "dkLink" : "fdLink"] || null
     });
   });
   legs.sort(function (a, b) { return b.edge - a.edge; });
@@ -989,7 +993,34 @@ function labLegHtml(l, isSgp) {
 }
 function labStepLeg(l) {
   var line = (l.line !== null && l.line !== undefined) ? " " + l.line : "";
-  return shortGame(l.game) + " \u2014 " + l.player + " " + l.market + " " + l.side + line + " @ " + fmtAmerican(l.odds);
+  var text = shortGame(l.game) + " \u2014 " + l.player + " " + l.market + " " + l.side + line + " @ " + fmtAmerican(l.odds);
+  return l.link ? '<a href="' + labAttrEsc(l.link) + '" target="_blank" rel="noopener">' + text + "</a>" : text;
+}
+function labAttrEsc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+// DraftKings deep links carry one selection in ?outcomes=<encoded id>.
+// Verified Dec 6 2026 (George, live): several values joined with commas
+// add every leg to the slip in one tap, across games too — and DK labels
+// the slip SGPx when it contains an SGP. Extract the RAW outcomes value
+// (not URL-decoded) so the %23 stays encoded.
+function labDkOutcomes(link) {
+  if (!link) return null;
+  var q = String(link).split("?")[1] || "";
+  var m = q.match(/(?:^|&)outcomes=([^&]*)/);
+  return m ? m[1] : null;
+}
+function labCombinedDkUrl(legs) {
+  if (!legs || !legs.length) return null;
+  var base = String(legs[0].link || "").split("?")[0];
+  if (!base) return null;
+  var outs = [];
+  for (var i = 0; i < legs.length; i++) {
+    var o = labDkOutcomes(legs[i].link);
+    if (!o) return null;
+    outs.push(o);
+  }
+  return base + "?outcomes=" + outs.join(",");
 }
 function labStepsHtml(res, cfg) {
   var bookName = cfg.book === "DK" ? "DraftKings" : "FanDuel";
@@ -1014,7 +1045,17 @@ function labStepsHtml(res, cfg) {
   }
   steps += "<li>" + boostStep + "</li>";
   steps += "<li>Stake small \u2014 the token's max is shown on the token itself. Odds move fast: if a leg's price changed, re-run Find parlays.</li>";
-  return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div><ol>' + steps + "</ol></div>";
+  var addAll = "";
+  if (cfg.book === "DK") {
+    var combined = labCombinedDkUrl(res.legs);
+    if (combined) {
+      addAll = '<a class="lab-addall" href="' + labAttrEsc(combined) + '" target="_blank" rel="noopener">Add all ' + res.legs.length + ' legs to DraftKings slip</a>' +
+        '<div class="lab-addall-note">One tap adds every leg \u2014 verified Dec 6. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : "Parlay") + ', then apply your boost token.</div>';
+    }
+  } else {
+    addAll = '<div class="lab-addall-note">FanDuel combined link not tested yet \u2014 tap each leg below to add it.</div>';
+  }
+  return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div>' + addAll + '<ol>' + steps + "</ol></div>";
 }
 function labResultHtml(res, cfg) {
   var ev = res.ev;
