@@ -1053,7 +1053,7 @@ function labStepsHtml(res, cfg) {
         '<div class="lab-addall-note">One tap adds every leg \u2014 verified Dec 6. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : "Parlay") + ', then apply your boost token.</div>';
     }
   } else {
-    addAll = '<div class="lab-addall-note">FanDuel combined link not tested yet \u2014 tap each leg below to add it.</div>';
+    addAll = '<div class="lab-addall-note">FanDuel takes one selection per link (combined link tested Dec 6, both formats rejected) \u2014 tap each leg below to add it.</div>';
   }
   return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div>' + addAll + '<ol>' + steps + "</ol></div>";
 }
