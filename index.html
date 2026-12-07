@@ -446,7 +446,7 @@
     </div>
     <p class="section-sub">Paper only &mdash; build parlays from today&rsquo;s board lines and see the model&rsquo;s EV before any promo. Nothing here is a bet.</p>
     <div class="explainer lab-note">
-      <p>EV is model-estimated. Same-game legs are correlated and the model does not price that &mdash; same-direction pairs make the estimate conservative. Fair-price errors multiply across legs, so a boost is the cushion, not the edge alone. A slip with one leg per game is a regular parlay, not an SGPx: an SGPx needs two legs from the same game, and SGP-only boosts will not apply to a regular parlay.</p>
+      <p>EV is model-estimated. Same-game legs are correlated and the model does not price that &mdash; same-direction pairs make the estimate conservative. Fair-price errors multiply across legs, so a boost is the cushion, not the edge alone. A slip with one leg per game is a regular parlay, not an SGPx: an SGPx needs two legs from the same game, and SGP-only boosts will not apply to a regular parlay. DraftKings and FanDuel allow only one leg per player in an SGP, so the Lab never puts two legs on the same player in one slip.</p>
     </div>
     <div class="lab-controls">
       <label>Sport
@@ -1013,6 +1013,10 @@ function labPickSgpx(pool, n) {
     for (var i = 0; i < legs.length; i++) {
       for (var j = i + 1; j < legs.length; j++) {
         var a = legs[i], b = legs[j];
+        // DK/FD allow one leg per player in an SGP — a second leg on
+        // the same player is rejected as "cannot be parlayed"
+        // (George, Dec 7 2026: Jalen Green Assists + Threes in one SGP).
+        if (a.player === b.player) continue;
         if (labLineId(a) === labLineId(b)) continue;
         var score = a.edge + b.edge + (a.side === b.side ? 0.005 : 0);
         if (bestScore === null || score > bestScore) { bestScore = score; bestPair = [a, b]; }
@@ -1034,17 +1038,20 @@ function labPickSgpx(pool, n) {
 }
 function labPickSgp(pool, game, n) {
   // Pure same-game parlay: every leg in one game, distinct lines.
+  // One leg per player: DK/FD reject a second leg on the same player
+  // in an SGP as "cannot be parlayed" (George, Dec 7 2026).
   // The independence product understates the joint fair prob for
   // same-direction legs and overstates it for opposing ones, so the
   // EV here is the roughest of the three bet types.
-  var picked = [], used = {};
+  var picked = [], used = {}, players = {};
   for (var i = 0; i < pool.length && picked.length < n; i++) {
     var leg = pool[i];
     if (leg.game !== game) continue;
     var id = labLineId(leg);
-    if (used[id]) continue;
+    if (used[id] || players[leg.player]) continue;
     picked.push(leg);
     used[id] = true;
+    players[leg.player] = true;
   }
   return picked.length === n ? picked : [];
 }
