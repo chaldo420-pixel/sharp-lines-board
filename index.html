@@ -1055,9 +1055,22 @@ function labPickSgp(pool, game, n) {
   }
   return picked.length === n ? picked : [];
 }
-function labEv(legs, boost, nosweat) {
+// DK/FD discount same-game slips below the product of the singles:
+// the book prices in the correlation between same-game legs. Measured
+// Dec 8 2026 on one 3-leg DK SGP (Wiggins Points U14.5 -114, Pritchard
+// Assists U4.5 -125, Okongwu Points U12.5 -103): Lab product +566
+// (dec 6.66), DK slip paid +525 (dec 6.25) — factor 0.9385, rounded
+// to 0.94. Estimate from n=1; re-calibrate from placed slips.
+// Applies to the same-game part only: pure SGP = whole slip, SGPx =
+// the pair. The haircut is multiplicative on one factor of the dec
+// product, so it multiplies the total dec by 0.94 in both cases.
+// Regular cross-game parlays are NOT discounted (books multiply
+// singles across games) — no haircut there.
+var LAB_SGP_HAIRCUT = 0.94;
+function labEv(legs, boost, nosweat, mode, sgpGame) {
   var fair = 1, dec = 1;
   legs.forEach(function (l) { fair *= l.fairProb; dec *= labToDec(l.odds); });
+  if (mode === "sgp" || mode === "sgpx") dec *= LAB_SGP_HAIRCUT;
   var raw = fair * dec - 1;
   var winProfit = (dec - 1) * (1 + (boost || 0));
   var loss = (nosweat === null || nosweat === undefined) ? 1 : (1 - nosweat);
@@ -1163,8 +1176,8 @@ function labResultHtml(res, cfg) {
     '<div class="lab-meta">Combined fair <b>' + fairProbPct(ev.fairProb) + "</b> \u00b7 book odds <b>" +
     fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
     evLine +
-    (cfg.mode === "sgpx" ? "<br>SGP-pair EV is approximate: same-game legs are correlated." : "") +
-    (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated." : "") +
+    (cfg.mode === "sgpx" ? "<br>SGP-pair EV is approximate: same-game legs are correlated. Book odds include a ~6% same-game discount estimate (Dec 8, one DK slip)." : "") +
+    (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated. Book odds include a ~6% same-game discount estimate (Dec 8, one DK slip)." : "") +
     "</div>" + (play ? labStepsHtml(res, cfg) : "") + "</article>";
 }
 // Build ONE candidate of size n from a pool (null when the pool can't
@@ -1217,7 +1230,7 @@ function runLab() {
       Object.keys(games).forEach(function (g) {
         var cand = labPickSgp(pool, g, n);
         if (!cand.length) return;
-        var cev = labEv(cand, boost, nosweat);
+        var cev = labEv(cand, boost, nosweat, "sgp", g);
         if (cev.american < minOdds) return;
         var cscore = (btype === "none") ? cev.rawEv : cev.promoEv;
         results.push({ n: n, legs: cand, sgpGame: g, ev: cev, score: cscore });
@@ -1236,7 +1249,7 @@ function runLab() {
       if (alt) cands.push(alt);
     });
     cands.forEach(function (c) {
-      var ev = labEv(c.legs, boost, nosweat);
+      var ev = labEv(c.legs, boost, nosweat, mode, c.sgpGame);
       if (ev.american < minOdds) return; // min total odds
       var score = (btype === "none") ? ev.rawEv : ev.promoEv;
       results.push({ n: n, legs: c.legs, sgpGame: c.sgpGame, ev: ev, score: score });
