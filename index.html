@@ -446,7 +446,7 @@
     </div>
     <p class="section-sub">Paper only &mdash; build parlays from today&rsquo;s board lines and see the model&rsquo;s EV before any promo. Nothing here is a bet.</p>
     <div class="explainer lab-note">
-      <p>EV is model-estimated. Same-game legs are correlated and the model does not price that &mdash; same-direction pairs make the estimate conservative. Fair-price errors multiply across legs, so a boost is the cushion, not the edge alone. A slip with one leg per game is a regular parlay, not an SGPx: an SGPx needs two legs from the same game, and SGP-only boosts will not apply to a regular parlay. DraftKings and FanDuel allow only one leg per player in an SGP, so the Lab never puts two legs on the same player in one slip.</p>
+      <p>EV is model-estimated. Same-game legs are correlated and the model does not price that &mdash; same-direction pairs make the estimate conservative. Fair-price errors multiply across legs, so a boost is the cushion, not the edge alone. A slip with one leg per game is a regular parlay, not an SGPx: an SGPx needs two legs from the same game, and SGP-only boosts will not apply to a regular parlay. DraftKings sometimes rejects a second leg on the same player in an SGP, so the Lab never puts two legs on the same player in one slip.</p>
     </div>
     <div class="lab-controls">
       <label>Sport
@@ -1026,13 +1026,20 @@ function labPickSgpx(pool, n) {
   if (!bestPair) return { legs: [], sgpGame: null };
   var sgpGame = bestPair[0].game;
   var picked = bestPair.slice();
-  var used = {};
-  picked.forEach(function (l) { used[labLineId(l)] = true; });
+  var used = {}, players = {};
+  picked.forEach(function (l) { used[labLineId(l)] = true; players[l.player] = true; });
   for (var k = 0; k < pool.length && picked.length < n; k++) {
     var leg = pool[k];
-    if (leg.game === sgpGame || used[labLineId(leg)]) continue;
+    // Fill legs may form a second same-game group (DK prices SGPx as
+    // the product of its SGP components — verified Dec 11 2026 on
+    // three placed slips), but never a second leg on a player already
+    // in the slip: DK rejected Green Assists+Threes Dec 7 2026 while
+    // accepting Stenberg Points+SOG Dec 11, so the same-player rule
+    // is unclear and a rejection at placement costs the line.
+    if (leg.game === sgpGame || used[labLineId(leg)] || players[leg.player]) continue;
     picked.push(leg);
     used[labLineId(leg)] = true;
+    players[leg.player] = true;
   }
   return picked.length === n ? { legs: picked, sgpGame: sgpGame } : { legs: [], sgpGame: null };
 }
@@ -1061,16 +1068,24 @@ function labPickSgp(pool, game, n) {
 // Assists U4.5 -125, Okongwu Points U12.5 -103): Lab product +566
 // (dec 6.66), DK slip paid +525 (dec 6.25) — factor 0.9385, rounded
 // to 0.94. Estimate from n=1; re-calibrate from placed slips.
-// Applies to the same-game part only: pure SGP = whole slip, SGPx =
-// the pair. The haircut is multiplicative on one factor of the dec
-// product, so it multiplies the total dec by 0.94 in both cases.
-// Regular cross-game parlays are NOT discounted (books multiply
-// singles across games) — no haircut there.
+// The discount applies PER same-game group: DK prices an SGPx as the
+// product of its SGP components, each already discounted (verified
+// Dec 11 2026 — three placed SGPx slips matched single x component
+// products exactly: +2858, +4081, +404). So a slip with two
+// same-game groups is multiplied by 0.94 twice. Regular cross-game
+// parlays are NOT discounted (books multiply singles across games).
 var LAB_SGP_HAIRCUT = 0.94;
+function labSgpComponents(legs) {
+  var counts = {}, n = 0;
+  legs.forEach(function (l) { counts[l.game] = (counts[l.game] || 0) + 1; });
+  Object.keys(counts).forEach(function (g) { if (counts[g] >= 2) n++; });
+  return n;
+}
 function labEv(legs, boost, nosweat, mode, sgpGame) {
   var fair = 1, dec = 1;
   legs.forEach(function (l) { fair *= l.fairProb; dec *= labToDec(l.odds); });
-  if (mode === "sgp" || mode === "sgpx") dec *= LAB_SGP_HAIRCUT;
+  var comps = labSgpComponents(legs);
+  if (comps > 0) dec *= Math.pow(LAB_SGP_HAIRCUT, comps);
   var raw = fair * dec - 1;
   var winProfit = (dec - 1) * (1 + (boost || 0));
   var loss = (nosweat === null || nosweat === undefined) ? 1 : (1 - nosweat);
@@ -1130,10 +1145,22 @@ function labStepsHtml(res, cfg) {
     steps += "<li>Open <b>" + shortGame(res.sgpGame) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + res.legs.map(labStepLeg).join("; ") + ".</li>";
     steps += "<li>Your slip should read <b>SGP</b> \u2014 if it reads Parlay, the SGP toggle was off when you added the legs. Clear it and start over.</li>";
   } else if (cfg.mode === "sgpx") {
-    var pair = res.legs.slice(0, 2).map(labStepLeg).join("; ");
-    var singles = res.legs.slice(2).map(labStepLeg).join("; ");
-    steps += "<li>Open <b>" + shortGame(res.sgpGame) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + pair + ".</li>";
-    if (singles) steps += "<li>Add: " + singles + ".</li>";
+    // Legs grouped by game: each game with 2+ legs is its own SGP
+    // component on the slip (an SGPx can hold two), so the toggle
+    // step repeats per group.
+    var byGame = {}, order = [];
+    res.legs.forEach(function (l) {
+      if (!byGame[l.game]) { byGame[l.game] = []; order.push(l.game); }
+      byGame[l.game].push(l);
+    });
+    order.forEach(function (g) {
+      var gl = byGame[g];
+      if (gl.length >= 2) {
+        steps += "<li>Open <b>" + shortGame(g) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + gl.map(labStepLeg).join("; ") + ".</li>";
+      } else {
+        steps += "<li>Add: " + gl.map(labStepLeg).join("; ") + ".</li>";
+      }
+    });
     steps += "<li>Your slip should read <b>SGPx</b> \u2014 if it reads Parlay, the SGP toggle was off when you added the same-game legs. Clear it and start over.</li>";
   } else {
     steps += "<li>Add each leg from its game in the " + bookName + " app: " + res.legs.map(labStepLeg).join("; ") + ".</li>";
@@ -1160,8 +1187,10 @@ function labResultHtml(res, cfg) {
   var verdict = play
     ? '<button type="button" class="lab-verdict play" data-lab-steps="labSteps-' + res.idx + '" aria-expanded="false">PLAY</button>'
     : '<span class="lab-verdict skip">SKIP</span>';
-  var legsHtml = res.legs.map(function (l, i) {
-    return labLegHtml(l, cfg.mode === "sgp" || (cfg.mode === "sgpx" && i < 2));
+  var gameCounts = {};
+  res.legs.forEach(function (l) { gameCounts[l.game] = (gameCounts[l.game] || 0) + 1; });
+  var legsHtml = res.legs.map(function (l) {
+    return labLegHtml(l, gameCounts[l.game] >= 2);
   }).join("");
   var modeLabel = cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay";
   var promoLabel = cfg.btype === "none" ? null :
@@ -1176,7 +1205,7 @@ function labResultHtml(res, cfg) {
     '<div class="lab-meta">Combined fair <b>' + fairProbPct(ev.fairProb) + "</b> \u00b7 book odds <b>" +
     fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
     evLine +
-    (cfg.mode === "sgpx" ? "<br>SGP-pair EV is approximate: same-game legs are correlated. Book odds include a ~6% same-game discount estimate (Dec 8, one DK slip)." : "") +
+    (cfg.mode === "sgpx" ? "<br>SGPx EV is approximate: same-game legs are correlated. Book odds include a ~6% discount per same-game group (estimate from Dec 8, one DK slip; per-group pricing verified Dec 11)." : "") +
     (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated. Book odds include a ~6% same-game discount estimate (Dec 8, one DK slip)." : "") +
     "</div>" + (play ? labStepsHtml(res, cfg) : "") + "</article>";
 }
