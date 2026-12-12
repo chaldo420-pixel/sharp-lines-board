@@ -351,10 +351,12 @@
   }
   .lab-verdict.play { color: #0b120e; background: var(--accent); }
   .lab-verdict.skip { color: var(--dim); border: 1px solid var(--border); }
-  button.lab-verdict.play { cursor: pointer; border: none; font-family: inherit; }
+  button.lab-verdict { cursor: pointer; font-family: inherit; background: none; }
+  button.lab-verdict.play { border: none; }
   .lab-steps { display: none; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; line-height: 1.55; color: var(--text); background: var(--surface); }
   .lab-steps.open { display: block; }
   .lab-steps .lab-steps-title { font-weight: 800; margin-bottom: 4px; }
+  .lab-skip-note { color: var(--dim); margin-bottom: 6px; }
   .lab-steps ol { margin: 0; padding-left: 18px; }
   .lab-steps li { margin-top: 2px; }
   .lab-steps li a { color: var(--accent); }
@@ -852,9 +854,10 @@ function closeDetail() {
   // that apply to it; the sport select recolors the lab accent.
   var labFindBtn = $("labFindBtn");
   if (labFindBtn) labFindBtn.addEventListener("click", runLab);
-  // PLAY is a real button: tapping it expands the "How to place this"
-  // steps for that result. One delegated listener on #labResults, same
-  // pattern as the Rest rows.
+  // PLAY and SKIP are both real buttons: tapping either expands the
+  // "How to place this" steps for that result (George, Dec 12 2026 —
+  // SKIP keeps its label but stays placeable). One delegated listener
+  // on #labResults, same pattern as the Rest rows.
   var labResultsEl = $("labResults");
   if (labResultsEl) labResultsEl.addEventListener("click", function (e) {
     var t = e.target;
@@ -863,7 +866,7 @@ function closeDetail() {
         var steps = document.getElementById(t.getAttribute("data-lab-steps"));
         if (steps) {
           var open = steps.classList.toggle("open");
-          t.textContent = open ? "CLOSE" : "PLAY";
+          t.textContent = open ? "CLOSE" : (t.getAttribute("data-lab-label") || "PLAY");
           t.setAttribute("aria-expanded", open ? "true" : "false");
         }
         return;
@@ -1178,15 +1181,18 @@ function labStepsHtml(res, cfg) {
   } else {
     addAll = '<div class="lab-addall-note">FanDuel takes one selection per link (combined link tested Dec 6, both formats rejected) \u2014 tap each leg below to add it.</div>';
   }
-  return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div>' + addAll + '<ol>' + steps + "</ol></div>";
+  var skipNote = (res.score !== undefined && res.score <= 0)
+    ? '<div class="lab-skip-note">Below the +EV bar at current prices \u2014 steps shown so you can place it anyway.</div>'
+    : "";
+  return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div>' + skipNote + addAll + '<ol>' + steps + "</ol></div>";
 }
 function labResultHtml(res, cfg) {
   var ev = res.ev;
   var score = res.score;
   var play = score > 0;
   var verdict = play
-    ? '<button type="button" class="lab-verdict play" data-lab-steps="labSteps-' + res.idx + '" aria-expanded="false">PLAY</button>'
-    : '<span class="lab-verdict skip">SKIP</span>';
+    ? '<button type="button" class="lab-verdict play" data-lab-steps="labSteps-' + res.idx + '" data-lab-label="PLAY" aria-expanded="false">PLAY</button>'
+    : '<button type="button" class="lab-verdict skip" data-lab-steps="labSteps-' + res.idx + '" data-lab-label="SKIP" aria-expanded="false">SKIP</button>';
   var gameCounts = {};
   res.legs.forEach(function (l) { gameCounts[l.game] = (gameCounts[l.game] || 0) + 1; });
   var legsHtml = res.legs.map(function (l) {
@@ -1207,7 +1213,7 @@ function labResultHtml(res, cfg) {
     evLine +
     (cfg.mode === "sgpx" ? "<br>SGPx EV is approximate: same-game legs are correlated. Book odds include a ~6% discount per same-game group (estimate from Dec 8, one DK slip; per-group pricing verified Dec 11)." : "") +
     (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated. Book odds include a ~6% same-game discount estimate (Dec 8, one DK slip)." : "") +
-    "</div>" + (play ? labStepsHtml(res, cfg) : "") + "</article>";
+    "</div>" + labStepsHtml(res, cfg) + "</article>";
 }
 // Build ONE candidate of size n from a pool (null when the pool can't
 // fill it). Reused for the base slip and for its alternates.
