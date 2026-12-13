@@ -1066,18 +1066,19 @@ function labPickSgp(pool, game, n) {
   return picked.length === n ? picked : [];
 }
 // DK/FD discount same-game slips below the product of the singles:
-// the book prices in the correlation between same-game legs. Measured
-// Dec 8 2026 on one 3-leg DK SGP (Wiggins Points U14.5 -114, Pritchard
-// Assists U4.5 -125, Okongwu Points U12.5 -103): Lab product +566
-// (dec 6.66), DK slip paid +525 (dec 6.25) — factor 0.9385, rounded
-// to 0.94. Estimate from n=1; re-calibrate from placed slips.
+// the book prices in the correlation between same-game legs. First
+// measured Dec 8 2026 on one 3-leg DK SGP (factor 0.9385, shipped as
+// 0.94). Re-measured Dec 13 2026 across placed slips Dec 6-12:
+// median factor 0.910 over 38 trimmed single-group SGPs (regular
+// parlays measured 0.9994, i.e. no discount). Haircut tightened
+// 0.94 -> 0.91 at the Dec 13 review.
 // The discount applies PER same-game group: DK prices an SGPx as the
 // product of its SGP components, each already discounted (verified
 // Dec 11 2026 — three placed SGPx slips matched single x component
 // products exactly: +2858, +4081, +404). So a slip with two
-// same-game groups is multiplied by 0.94 twice. Regular cross-game
+// same-game groups is multiplied by 0.91 twice. Regular cross-game
 // parlays are NOT discounted (books multiply singles across games).
-var LAB_SGP_HAIRCUT = 0.94;
+var LAB_SGP_HAIRCUT = 0.91;
 function labSgpComponents(legs) {
   var counts = {}, n = 0;
   legs.forEach(function (l) { counts[l.game] = (counts[l.game] || 0) + 1; });
