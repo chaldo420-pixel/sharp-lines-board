@@ -2010,6 +2010,96 @@ class TestBetLinks(unittest.TestCase):
         self.assertEqual(row.get("fdLink"), "https://fd/prev")
         self.assertEqual(with_link, 1)
 
+    def test_one_sided_link_refills_missing_book(self):
+        # Dec 17 2026: a row fetched before FanDuel posted its
+        # price kept its DK link via carry-forward; a missing-BOTH
+        # fetch gate then excluded it forever, so the FD link
+        # never attached (Byfield/Vejmelka/Coronato legs rendered
+        # unclickable in the Parlay Lab). A priced book missing
+        # its link must trigger a refill.
+        row = self._prop_row()
+        row["dk"] = -110
+        row["fd"] = -115
+        key = line_key(row)
+        self.bb._load_prev_links = (
+            lambda now_et, section=None: {key: ("https://dk/prev",
+                                                 None)})
+        calls, with_link = self._attach([row])
+        self.assertEqual(calls, 1)
+        self.assertEqual(row.get("fdLink"), "https://fd/prop")
+        self.assertTrue(row.get("dkLink"))
+        self.assertEqual(with_link, 1)
+
+    def test_unpriced_book_needs_no_refill(self):
+        # DK link carried forward, FD does not price the row:
+        # no fetch is owed for the unpriced book.
+        row = self._prop_row()
+        row["dk"] = -110
+        row["fd"] = None
+        key = line_key(row)
+        self.bb._load_prev_links = (
+            lambda now_et, section=None: {key: ("https://dk/prev",
+                                                 None)})
+        calls, with_link = self._attach([row])
+        self.assertEqual(calls, 0)
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(row.get("dkLink"), "https://dk/prev")
+        self.assertIsNone(row.get("fdLink"))
+
+    def test_suffixed_player_name_falls_back(self):
+        # Board disambiguation suffix ("Sebastian Aho (CAR)") is
+        # absent from /best-line descriptions; the per-event fetch
+        # makes the bare name unambiguous.
+        def nhl_stub(eid, counter, sport="hockey_nhl"):
+            self.fetched.append(eid)
+            return ({("Sebastian Aho", "player_shots_on_goal", 2.5,
+                      "Over", "draftkings"): "https://dk/aho",
+                     ("Sebastian Aho", "player_shots_on_goal", 2.5,
+                      "Over", "fanduel"): "https://fd/aho"}, {})
+        self.bb.best_line_links = nhl_stub
+        row = {"game": "Carolina Hurricanes @ Utah Mammoth",
+               "gameDate": "2026-12-17", "kind": "prop",
+               "player": "Sebastian Aho (CAR)",
+               "market": "Shots on Goal", "side": "Over",
+               "line": 2.5, "dk": 120, "fd": 115,
+               "suppressed": False}
+        events = [{"away_team": "Carolina Hurricanes",
+                   "home_team": "Utah Mammoth", "id": 7}]
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_et = datetime.now(ZoneInfo("America/New_York"))
+        calls, with_link = _attach_bet_links(
+            [row], events, [0], "2026-12-17", now_et,
+            sport="hockey_nhl")
+        self.assertEqual(calls, 1)
+        self.assertEqual(row.get("dkLink"), "https://dk/aho")
+        self.assertEqual(row.get("fdLink"), "https://fd/aho")
+        self.assertEqual(with_link, 1)
+
+    def test_game_book_link_nickname_and_mirror(self):
+        # NHL game links broke Dec 13-15 2026 with no local code
+        # change; matching must tolerate nickname-only side keys
+        # and a spread line whose signed point mirrors the
+        # underdog's board point.
+        game_links = {
+            ("moneyline", "Penguins", "fanduel"): {
+                None: "https://fd/nhl-ml-pit"},
+            ("moneyline", "Kings", "fanduel"): {
+                None: "https://fd/nhl-ml-la"},
+            ("spread", "Maple Leafs", "draftkings"): {
+                -1.5: "https://dk/nhl-spr-tor"},
+        }
+        ml = {"market": "moneyline",
+              "side": "Pittsburgh Penguins ML"}
+        self.assertEqual(
+            _game_book_link(game_links, ml, "fanduel"),
+            "https://fd/nhl-ml-pit")
+        spr = {"market": "spread",
+               "side": "Toronto Maple Leafs +1.5"}
+        self.assertEqual(
+            _game_book_link(game_links, spr, "draftkings"),
+            "https://dk/nhl-spr-tor")
+
     def test_game_link_key(self):
         self.assertEqual(
             _game_link_key({"market": "moneyline",

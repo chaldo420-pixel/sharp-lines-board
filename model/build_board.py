@@ -653,25 +653,59 @@ def _game_link_key(row):
     return None
 
 
+def _norm_team_name(name):
+    """Lowercase, punctuation-free team name for link matching."""
+    return re.sub(r"[^a-z0-9 ]", "", str(name).lower()).strip()
+
+
 def _game_team_entries(game_links, market, team, book):
     """{point: bet_link} for one book + team on a game row.
 
-    Exact team-name match first (NBA /best-line uses full names).
-    Else a unique prefix match (NHL /best-line uses short names:
-    "Pittsburgh" for "Pittsburgh Penguins", "St. Louis" for
-    "St. Louis Blues"). Ambiguous (two keys prefix-match) -> None,
-    so a link never points at the wrong team.
+    Match tiers, each requiring a UNIQUE candidate so a link never
+    points at the wrong team (ambiguous -> None):
+    1. Exact team-name match (NBA /best-line uses full names).
+    2. Normalized exact match (punctuation/case-insensitive).
+    3. Prefix match either way on normalized names (NHL
+       /best-line short names: "Pittsburgh" for "Pittsburgh
+       Penguins", "St. Louis" for "St. Louis Blues").
+    4. Nickname match: same last token ("Penguins").
+    5. Token-subset match either way.
+    NHL moneyline/spread links stopped matching entirely between
+    Dec 13 and Dec 15, 2026 (22/22 linked Dec 12, 0/22 Dec 15)
+    with no local code change, so the feed's side-name form is
+    matched broadly rather than assumed.
     """
     exact = game_links.get((market, team, book))
     if exact:
         return exact
-    team_l = team.lower()
-    cands = []
+    team_n = _norm_team_name(team)
+    if not team_n:
+        return None
+    team_tokens = team_n.split()
+    tiers = []
     for (mk, key, bk), entries in game_links.items():
         if mk != market or bk != book:
             continue
-        if team_l.startswith(key.lower()):
-            cands.append(entries)
+        key_n = _norm_team_name(key)
+        if not key_n:
+            continue
+        key_tokens = key_n.split()
+        if key_n == team_n:
+            tier = 2
+        elif team_n.startswith(key_n) or key_n.startswith(team_n):
+            tier = 3
+        elif key_tokens[-1] == team_tokens[-1]:
+            tier = 4
+        elif (set(key_tokens) <= set(team_tokens)
+              or set(team_tokens) <= set(key_tokens)):
+            tier = 5
+        else:
+            continue
+        tiers.append((tier, entries))
+    if not tiers:
+        return None
+    best_tier = min(t for t, _ in tiers)
+    cands = [e for t, e in tiers if t == best_tier]
     if len(cands) == 1:
         return cands[0]
     return None
@@ -715,6 +749,15 @@ def _game_book_link(game_links, row, book):
             best = bl
     if best is not None and best_diff is not None and best_diff <= 1.5:
         return best
+    if market == "spread":
+        # Mirrored point: a /best-line spread line can carry one
+        # signed point (e.g. -1.5) for BOTH teams' selections, so
+        # the underdog's +1.5 selection sits under point -1.5 in
+        # its own team's entries. The entry is already this team's
+        # selection; matching magnitude identifies the main line.
+        for pt, bl in entries.items():
+            if pt is not None and abs(abs(pt) - abs(point)) < 1e-9:
+                return bl
     return None
 
 
@@ -724,15 +767,21 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
 
     Carry forward from the previous same-day board, then fetch
     /best-line (1 PropLine call per event, game + prop markets
-    together) for events with any row still missing both links.
-    A fetched event fills every such row of that event. Prop rows
-    are attached regardless of EV (no _qualifies gate — a row that
-    dips below +2% keeps its link); suppressed prop rows are
-    skipped. Game rows (moneyline/spread/total) have no anchor or
-    EV gate. Fetches are budget-guarded one call at a time and
-    logged to the daily call counter, so the cap still holds. A
-    failed fetch leaves the rows link-less and the next refresh
-    retries.
+    together) for events with any row still missing a link: a row
+    missing both links, or a row a book prices (dk/fd set) whose
+    link for that book is missing. The one-sided case matters
+    (Dec 17 2026): a row first fetched before FanDuel posted its
+    price kept its DK link via carry-forward, and a missing-BOTH
+    gate then excluded it from every later refill, so its FD
+    link never attached and the Parlay Lab rendered the leg as
+    plain text. A fetched event fills every such row of that
+    event. Prop rows are attached regardless of EV (no
+    _qualifies gate — a row that dips below +2% keeps its link);
+    suppressed prop rows are skipped. Game rows
+    (moneyline/spread/total) have no anchor or EV gate. Fetches
+    are budget-guarded one call at a time and logged to the
+    daily call counter, so the cap still holds. A failed fetch
+    leaves the rows link-less and the next refresh retries.
     Returns (link_calls, rows_with_a_link). `sport` selects the
     prop market map and the /best-line sport key (NHL verified
     Dec 2 2026: /best-line returns bet links for hockey_nhl too).
@@ -757,7 +806,11 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
                 r["dkLink"] = prev[0]
             if prev[1]:
                 r["fdLink"] = prev[1]
-        if not r.get("dkLink") and not r.get("fdLink"):
+        needs_link = (
+            (not r.get("dkLink") and not r.get("fdLink"))
+            or (r.get("dk") is not None and not r.get("dkLink"))
+            or (r.get("fd") is not None and not r.get("fdLink")))
+        if needs_link:
             eid = game_event.get(r.get("game"))
             if eid:
                 missing.setdefault(eid, []).append(r)
@@ -783,10 +836,26 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
                     pt = float(r.get("line"))
                 except (TypeError, ValueError):
                     continue
-                dk = prop_links.get((r.get("player"), mk, pt,
+                player = r.get("player")
+                dk = prop_links.get((player, mk, pt,
                                      r.get("side"), "draftkings"))
-                fd = prop_links.get((r.get("player"), mk, pt,
+                fd = prop_links.get((player, mk, pt,
                                      r.get("side"), "fanduel"))
+                if (dk is None or fd is None) and player:
+                    # Board disambiguation suffix ("Sebastian Aho
+                    # (CAR)") is not in /best-line descriptions.
+                    # The fetch is per-event, so the bare name can
+                    # only be this event's player.
+                    base = re.sub(r"\s*\([^)]*\)\s*$", "", player)
+                    if base != player:
+                        if dk is None:
+                            dk = prop_links.get(
+                                (base, mk, pt, r.get("side"),
+                                 "draftkings"))
+                        if fd is None:
+                            fd = prop_links.get(
+                                (base, mk, pt, r.get("side"),
+                                 "fanduel"))
             else:  # game row
                 dk = _game_book_link(game_links, r, "draftkings")
                 fd = _game_book_link(game_links, r, "fanduel")
@@ -794,6 +863,31 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
                 r["dkLink"] = dk
             if fd:
                 r["fdLink"] = fd
+        unmatched = [
+            r for r in ev_rows
+            if (r.get("dk") is not None and not r.get("dkLink"))
+            or (r.get("fd") is not None and not r.get("fdLink"))]
+        if unmatched:
+            # Diagnostic for the workflow log: which rows a priced
+            # book still has no link for after a fetch, and the
+            # game side names /best-line actually returned.
+            desc = []
+            for r in unmatched[:10]:
+                if r.get("kind") == "game":
+                    desc.append(f"game {r.get('market')} "
+                                f"{r.get('side')}")
+                else:
+                    desc.append(f"{r.get('player')} "
+                                f"{r.get('market')} "
+                                f"{r.get('side')} {r.get('line')}")
+            game_keys = sorted(
+                f"{mk}/{key}/{bk}"
+                for (mk, key, bk) in game_links)
+            print(f"BET_LINKS: event {eid} still unmatched: "
+                  f"{'; '.join(desc)}"
+                  + (f" (+{len(unmatched) - 10} more)"
+                     if len(unmatched) > 10 else "")
+                  + f" | game side keys: {game_keys}")
     if calls:
         _log_calls(date_str, calls,
                    note=f"bet links: {calls} event(s)")
