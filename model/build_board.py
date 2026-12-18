@@ -378,6 +378,7 @@ def _game_dash_row(r, game_date):
         "bestEvPct": best_ev,
         "fairProb": r.get("pinnacle_fair_prob"),
         "anchor": "pinnacle-novig",
+        "droppedSoft": [],
         "flag": r.get("flag"),
     }
 
@@ -409,6 +410,7 @@ def _prop_dash_row(r, game_date):
         "fairProb": r.get("fair_prob"),
         "anchor": r.get("anchor"),
         "anchorDisplay": r.get("anchor_display"),
+        "droppedSoft": r.get("dropped_soft_books") or [],
         "flag": r.get("flag"),
     }
 

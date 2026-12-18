@@ -111,7 +111,7 @@ class TestProps(unittest.TestCase):
         # BetMGM -115/-105 ≈ 0.511.
         books = {"DraftKings": (-110, -110), "FanDuel": (-110, -110),
                  "BetMGM": (-115, -105)}
-        fair, n, anchor_books, flag, display = consensus_fair_prob(books)
+        fair, n, anchor_books, flag, display, _dropped = consensus_fair_prob(books)
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["BetMGM"])
         self.assertNotIn("DraftKings", anchor_books)
@@ -127,11 +127,11 @@ class TestProps(unittest.TestCase):
         # the non-fallback core first — Hard Rock + Circa is
         # already 2 books, so BetMGM is not used as filler.)
         soft = {"BetMGM": (-115, -105), "Hard Rock Bet": (-110, -120)}
-        _f, n, _b, flag, _display = consensus_fair_prob(soft)
+        _f, n, _b, flag, _display, _dropped = consensus_fair_prob(soft)
         self.assertEqual(n, 2)
         self.assertEqual(flag, "soft consensus — do not alert")
         sharp = dict(soft, Circa=(-112, -108))
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(sharp)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(sharp)
         # Soft-anchor rule (Dec 18 2026): Hard Rock is weight 1,
         # so the Hard Rock + Circa anchor pads to 3 books with
         # BetMGM instead of standing as a 2-book anchor.
@@ -147,7 +147,7 @@ class TestProps(unittest.TestCase):
         books = {"BetMGM": (-115, -105), "BetRivers": (-112, -108),
                  "Fanatics": (-110, -110), "Kalshi": (-113, -107),
                  "Novig": (-114, -106)}
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(books)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(books)
         self.assertEqual(n, 2)
         self.assertEqual(sorted(anchor_books), ["Kalshi", "Novig"])
         self.assertEqual(flag, "thin sharp anchor")
@@ -157,16 +157,48 @@ class TestProps(unittest.TestCase):
         # anchor is single-book. With a second soft book the
         # anchor reaches 3 and the soft books stay.
         thin = {"BetMGM": (-115, -105), "Kalshi": (-113, -107)}
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(thin)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(thin)
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Kalshi"])
         self.assertEqual(flag, "single-book anchor — do not alert")
         thin3 = {"BetMGM": (-115, -105), "BetRivers": (-112, -108),
                  "Kalshi": (-113, -107)}
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(thin3)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(thin3)
         self.assertEqual(n, 3)
         self.assertEqual(anchor_books, ["Kalshi", "BetMGM", "BetRivers"])
         self.assertEqual(flag, "sharp anchor")
+
+    def test_dropped_soft_books_reported(self):
+        # Shadow-recording marker (Dec 18 2026, George): when the
+        # soft-anchor rule drops weight-1 books because a 3-book
+        # anchor cannot be reached, consensus_fair_prob reports
+        # them so the watcher can shadow-record the line.
+        # 1 sharp + 1 fallback: fallback dropped, single-book.
+        _f, n, anchor_books, flag, _d, dropped = consensus_fair_prob(
+            {"Kalshi": (-113, -107), "BetMGM": (-115, -105)})
+        self.assertEqual(n, 1)
+        self.assertEqual(anchor_books, ["Kalshi"])
+        self.assertEqual(flag, "single-book anchor — do not alert")
+        self.assertEqual(dropped, ["BetMGM"])
+        # 1 sharp + 2 fallbacks: anchor reaches 3, nothing dropped.
+        _f, n, _b, flag, _d, dropped = consensus_fair_prob(
+            {"Kalshi": (-113, -107), "BetMGM": (-115, -105),
+             "BetRivers": (-112, -108)})
+        self.assertEqual(n, 3)
+        self.assertEqual(flag, "sharp anchor")
+        self.assertEqual(dropped, [])
+        # 2 sharps alone: thin sharp anchor, nothing dropped.
+        _f, n, _b, flag, _d, dropped = consensus_fair_prob(
+            {"Kalshi": (-110, -110), "Novig": (-110, -110)})
+        self.assertEqual(n, 2)
+        self.assertEqual(flag, "thin sharp anchor")
+        self.assertEqual(dropped, [])
+        # compare_prop threads the marker through its result.
+        r = compare_prop(
+            "G", "X", "Points", "Over", 11.5, -110,
+            book_prices={"Kalshi": (-113, -107),
+                         "BetMGM": (-115, -105)})
+        self.assertEqual(r["dropped_soft_books"], ["BetMGM"])
 
     def test_fallback_fills_only_to_two_books(self):
         # Exact filler rule: the anchor is built from the
@@ -178,7 +210,7 @@ class TestProps(unittest.TestCase):
         books = {"Hard Rock Bet": (-110, -120),
                  "Caesars": (-112, -108),
                  "BetMGM": (-115, -105)}
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(books)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(books)
         self.assertEqual(n, 2)
         self.assertNotIn("BetMGM", anchor_books)
         self.assertEqual(flag, "soft consensus — do not alert")
@@ -187,13 +219,13 @@ class TestProps(unittest.TestCase):
         # 3-book anchor), in canonical order after the core book.
         books = {"Kalshi": (-113, -107), "BetMGM": (-115, -105),
                  "BetRivers": (-112, -108)}
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(books)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(books)
         self.assertEqual(n, 3)
         self.assertEqual(anchor_books, ["Kalshi", "BetMGM", "BetRivers"])
         self.assertEqual(flag, "sharp anchor")
         # Core empty: both fallbacks used (soft consensus).
         books = {"BetMGM": (-115, -105), "Fanatics": (-110, -110)}
-        _f, n, anchor_books, flag, _display = consensus_fair_prob(books)
+        _f, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(books)
         self.assertEqual(n, 2)
         self.assertEqual(anchor_books, ["BetMGM", "Fanatics"])
 
@@ -233,12 +265,12 @@ class TestProps(unittest.TestCase):
         # anchor" and flagged +EV. A single source is never an
         # anchor, sharp or not.
         for book in ("Novig", "Kalshi", "Circa"):
-            _f, n, _b, flag, _display = consensus_fair_prob({book: (-110, -110)})
+            _f, n, _b, flag, _display, _dropped = consensus_fair_prob({book: (-110, -110)})
             self.assertEqual(n, 1)
             self.assertEqual(flag, "single-book anchor — do not alert")
 
     def test_consensus_no_books(self):
-        fair, n, _, flag, _display = consensus_fair_prob({"DraftKings": (-110, -110)})
+        fair, n, _, flag, _display, _dropped = consensus_fair_prob({"DraftKings": (-110, -110)})
         self.assertIsNone(fair)
         self.assertEqual(n, 0)
         self.assertIn("no sharp anchor", flag)
@@ -252,7 +284,7 @@ class TestProps(unittest.TestCase):
         # book's price and the fillers are not shown — but they
         # stay in anchor_books (the watcher still gates on the
         # full anchor).
-        _f, n, anchor_books, flag, display = consensus_fair_prob(
+        _f, n, anchor_books, flag, display, _dropped = consensus_fair_prob(
             {"Kalshi": (-113, -107), "BetMGM": (-115, -105),
              "BetRivers": (-112, -108)})
         self.assertEqual(n, 3)
@@ -279,7 +311,7 @@ class TestProps(unittest.TestCase):
         # Caesars was shown). (Bovada would also sit at 0.457, but
         # it is excluded from the anchor outright — fitted weights,
         # Nov 20 2026.)
-        _f, n, _b, flag, display = consensus_fair_prob(
+        _f, n, _b, flag, display, _dropped = consensus_fair_prob(
             {"Kalshi": (-110, -110), "Caesars": (110, -130),
              "Hard Rock Bet": (120, -140)})
         self.assertEqual(n, 3)
@@ -291,7 +323,7 @@ class TestProps(unittest.TestCase):
         # Bet365 0.478) -> expanded
         # [0.438, 0.457, 0.468, 0.478, 0.5, 0.5, 0.5] -> median
         # 0.478, the highest soft book, which IS shown.
-        _f, n, _b, flag, display = consensus_fair_prob(
+        _f, n, _b, flag, display, _dropped = consensus_fair_prob(
             {"Kalshi": (-110, -110), "Caesars": (110, -130),
              "Hard Rock Bet": (120, -140), "PointsBet": (105, -125),
              "Bet365": (100, -120)})
@@ -301,11 +333,11 @@ class TestProps(unittest.TestCase):
 
     def test_display_anchor_two_and_three_sharps(self):
         # Two sharp books at the same price: both set it.
-        _f, _n, _b, _flag, display = consensus_fair_prob(
+        _f, _n, _b, _flag, display, _dropped = consensus_fair_prob(
             {"Kalshi": (-110, -110), "Novig": (-110, -110)})
         self.assertEqual(sorted(display), ["Kalshi", "Novig"])
         # Three sharp books, distinct prices: only the middle one.
-        _f, _n, _b, _flag, display = consensus_fair_prob(
+        _f, _n, _b, _flag, display, _dropped = consensus_fair_prob(
             {"Kalshi": (-110, -110), "Novig": (-130, 110),
              "Circa": (110, -130)})
         self.assertEqual(display, ["Kalshi"])
@@ -319,13 +351,13 @@ class TestProps(unittest.TestCase):
         # soft-anchor rule: one soft filler alone no longer
         # completes the anchor — that set is single-book).
         for book in ("ProphetX", "BetOnline"):
-            _f, n, anchor_books, flag, _d = consensus_fair_prob(
+            _f, n, anchor_books, flag, _d, _dropped = consensus_fair_prob(
                 {book: (-110, -110), "BetMGM": (-115, -105),
                  "BetRivers": (-112, -108)})
             self.assertEqual(n, 3)
             self.assertIn(book, anchor_books)
             self.assertEqual(flag, "sharp anchor")
-            _f, n, anchor_books, flag, _d = consensus_fair_prob(
+            _f, n, anchor_books, flag, _d, _dropped = consensus_fair_prob(
                 {book: (-110, -110), "BetMGM": (-115, -105)})
             self.assertEqual(n, 1)
             self.assertEqual(flag, "single-book anchor — do not alert")
@@ -339,7 +371,7 @@ class TestProps(unittest.TestCase):
         # median 0.5, display Pinnacle only.
         books = {"Pinnacle": (-110, -110),
                  "Caesars": (-200, 150), "Hard Rock Bet": (-200, 150)}
-        fair, n, anchor_books, flag, display = consensus_fair_prob(books)
+        fair, n, anchor_books, flag, display, _dropped = consensus_fair_prob(books)
         self.assertEqual(n, 3)
         self.assertEqual(flag, "sharp anchor")
         self.assertIn("Pinnacle", anchor_books)
@@ -356,7 +388,7 @@ class TestProps(unittest.TestCase):
         # [0.5, 0.5, 0.5, 0.543, 0.543, 0.543] -> median ~0.521,
         # display both books.
         for partner in ("Novig", "ProphetX"):
-            fair, n, _b, flag, display = consensus_fair_prob(
+            fair, n, _b, flag, display, _dropped = consensus_fair_prob(
                 {partner: (-110, -110), "Kalshi": (-130, 110)})
             self.assertEqual(n, 2)
             self.assertEqual(flag, "thin sharp anchor")
@@ -369,12 +401,12 @@ class TestProps(unittest.TestCase):
         # even as filler. Bovada + a sharp book leaves a
         # single-book anchor; Bovada + a fallback leaves only
         # the fallback.
-        _f, n, anchor_books, flag, _d = consensus_fair_prob(
+        _f, n, anchor_books, flag, _d, _dropped = consensus_fair_prob(
             {"Bovada": (-110, -110), "Kalshi": (-110, -110)})
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Kalshi"])
         self.assertEqual(flag, "single-book anchor — do not alert")
-        _f, n, anchor_books, flag, _d = consensus_fair_prob(
+        _f, n, anchor_books, flag, _d, _dropped = consensus_fair_prob(
             {"Bovada": (-110, -110), "BetMGM": (-115, -105)})
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["BetMGM"])
@@ -480,7 +512,7 @@ class TestProps(unittest.TestCase):
         # alerts.
         books = {"ProphetX": (-10000, -140),
                  "Fanatics": (120, -165)}
-        fair, n, anchor_books, flag, _display = consensus_fair_prob(books)
+        fair, n, anchor_books, flag, _display, _dropped = consensus_fair_prob(books)
         self.assertNotIn("ProphetX", anchor_books)
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Fanatics"])
@@ -530,18 +562,18 @@ class TestProps(unittest.TestCase):
         # An absurd price with a normal-looking total (-10000 /
         # +10000, total exactly 1.0) is caught by the |odds| bound.
         sane = {"Kalshi": (-120, -120), "Novig": (-110, -110)}
-        _f, n, anchor_books, _flag, _d = consensus_fair_prob(sane)
+        _f, n, anchor_books, _flag, _d, _dropped = consensus_fair_prob(sane)
         self.assertEqual(n, 2)
         self.assertIn("Kalshi", anchor_books)
-        _f, n, anchor_books, _flag, _d = consensus_fair_prob(
+        _f, n, anchor_books, _flag, _d, _dropped = consensus_fair_prob(
             {"Kalshi": (-300, -300), "Novig": (-110, -110)})
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Novig"])
-        _f, n, anchor_books, _flag, _d = consensus_fair_prob(
+        _f, n, anchor_books, _flag, _d, _dropped = consensus_fair_prob(
             {"Kalshi": (10000, -110), "Novig": (-110, -110)})
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Novig"])
-        _f, n, anchor_books, _flag, _d = consensus_fair_prob(
+        _f, n, anchor_books, _flag, _d, _dropped = consensus_fair_prob(
             {"Kalshi": (-10000, 10000), "Novig": (-110, -110)})
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Novig"])

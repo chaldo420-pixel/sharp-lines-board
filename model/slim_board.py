@@ -41,6 +41,11 @@ def slim_row(r):
         "anchorDisplay": (anchor_books(r.get("anchorDisplay"))
                           if r.get("anchorDisplay") not in (None, "", "none")
                           else []),
+        # Soft books the Dec 18 2026 anchor rule dropped from
+        # this row's anchor (shadow-recording marker; [] when
+        # none). The watcher records these lines separately —
+        # they never flag or push.
+        "droppedSoft": r.get("droppedSoft") or [],
         "flag": r.get("flag"),
     }
 

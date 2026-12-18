@@ -172,9 +172,14 @@ def consensus_fair_prob(book_prices, method="multiplicative",
     to reference) are never in the anchor.
 
     Returns (fair_over_prob, n_books, anchor_books, flag,
-    display_books). display_books are the books sitting at the
-    median of the weight-expanded list — the ones that actually
-    set the fair price (see the display-anchor note below).
+    display_books, dropped_soft_books). display_books are the
+    books sitting at the median of the weight-expanded list —
+    the ones that actually set the fair price (see the
+    display-anchor note below). dropped_soft_books are the
+    weight-1 books the Dec 18 2026 soft-anchor rule removed
+    because a 3-book anchor could not be reached (empty when
+    nothing was dropped) — the watcher shadow-records those
+    lines so the Jan 8 2027 re-check can grade them.
     fair_over_prob is None when n_books == 0. Flags:
     "sharp anchor" (n >= 3, sharp book present), "thin sharp
     anchor" (n == 2, sharp book present), "soft consensus —
@@ -253,7 +258,12 @@ def consensus_fair_prob(book_prices, method="multiplicative",
             if len(used) >= 2 and not _has_sharp(used):
                 break
             used.append(fb)
+    dropped_soft_books = []
     if _has_sharp(used) and _has_soft(used) and len(used) < 3:
+        # Record what the rule threw away before dropping it
+        # (Dec 18 2026, George: shadow-record dropped lines).
+        dropped_soft_books = [n for n, f in used
+                              if _anchor_weight(n) == 1]
         used = [(n, f) for n, f in used if _anchor_weight(n) >= 2]
 
     fair_overs = []
@@ -264,7 +274,8 @@ def consensus_fair_prob(book_prices, method="multiplicative",
 
     n = len(anchor_books)
     if n == 0:
-        return None, 0, [], "no sharp anchor — consensus only", []
+        return (None, 0, [], "no sharp anchor — consensus only", [],
+                dropped_soft_books)
     fair = median(fair_overs)
     # Display anchor (Nov 20 2026, George): the books that actually
     # set the fair price — the ones sitting at the median of the
@@ -290,7 +301,7 @@ def consensus_fair_prob(book_prices, method="multiplicative",
         flag = "sharp anchor" if n >= 3 else "thin sharp anchor"
     else:
         flag = "soft consensus — do not alert"
-    return fair, n, anchor_books, flag, display_books
+    return fair, n, anchor_books, flag, display_books, dropped_soft_books
 
 
 # ------------------------------------------------------------------
@@ -319,9 +330,12 @@ def compare_prop(game: str, player: str, market: str, side: str,
     excluded from the anchor). Its EV is reported alongside
     DraftKings'; the dashboard highlights the better of the two.
     """
+    dropped_soft_books = []
     if book_prices:
         (fair_over, n_books, anchor_books, flag,
-         display_books) = consensus_fair_prob(book_prices, method=method)
+         display_books,
+         dropped_soft_books) = consensus_fair_prob(book_prices,
+                                                   method=method)
         anchor = f"consensus ({n_books} books: {', '.join(anchor_books)})"
         anchor_display = (f"consensus ({len(display_books)} book"
                           f"{'s' if len(display_books) != 1 else ''}: "
@@ -342,6 +356,7 @@ def compare_prop(game: str, player: str, market: str, side: str,
             "draftkings_american": draftkings_american,
             "anchor": "none", "anchor_books": "",
             "anchor_display": "none",
+            "dropped_soft_books": [],
             "fair_prob": None, "fair_decimal": None,
             "fair_american": None, "ev_pct": None,
             "kelly_full_stake": None, "kelly_quarter_stake": None,
@@ -362,6 +377,7 @@ def compare_prop(game: str, player: str, market: str, side: str,
             "draftkings_american": draftkings_american,
             "anchor": anchor, "anchor_books": ", ".join(anchor_books),
             "anchor_display": anchor_display,
+            "dropped_soft_books": dropped_soft_books,
             "fair_prob": None, "fair_decimal": None,
             "fair_american": None, "ev_pct": None,
             "kelly_full_stake": None, "kelly_quarter_stake": None,
@@ -428,6 +444,7 @@ def compare_prop(game: str, player: str, market: str, side: str,
         "anchor": anchor,
         "anchor_books": ", ".join(anchor_books),
         "anchor_display": anchor_display,
+        "dropped_soft_books": dropped_soft_books,
         "fair_prob": round(fair_side, 4),
         "fair_decimal": round(fair_price_from_prob(fair_side), 3),
         "fair_american": round(decimal_to_american(
