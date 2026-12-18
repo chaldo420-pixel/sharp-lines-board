@@ -15,6 +15,7 @@ from model import (american_to_decimal, clv_pct, compare_row,
                    kelly_stake, no_vig)
 from poll import new_alerts
 from props import compare_prop, consensus_fair_prob
+from send_push_alerts import in_slice
 
 
 class TestConversions(unittest.TestCase):
@@ -131,9 +132,12 @@ class TestProps(unittest.TestCase):
         self.assertEqual(flag, "soft consensus — do not alert")
         sharp = dict(soft, Circa=(-112, -108))
         _f, n, anchor_books, flag, _display = consensus_fair_prob(sharp)
-        self.assertEqual(n, 2)
-        self.assertEqual(anchor_books, ["Hard Rock Bet", "Circa"])
-        self.assertEqual(flag, "thin sharp anchor")
+        # Soft-anchor rule (Dec 18 2026): Hard Rock is weight 1,
+        # so the Hard Rock + Circa anchor pads to 3 books with
+        # BetMGM instead of standing as a 2-book anchor.
+        self.assertEqual(n, 3)
+        self.assertEqual(anchor_books, ["Hard Rock Bet", "Circa", "BetMGM"])
+        self.assertEqual(flag, "sharp anchor")
 
     def test_soft_books_fallback_only_when_sharp_coverage(self):
         # Fallback rule (Nov 20 2026): BetMGM, BetRivers and
@@ -147,12 +151,22 @@ class TestProps(unittest.TestCase):
         self.assertEqual(n, 2)
         self.assertEqual(sorted(anchor_books), ["Kalshi", "Novig"])
         self.assertEqual(flag, "thin sharp anchor")
-        # One sharp book only: soft books stay (thin coverage).
+        # One sharp book + one soft book (Dec 18 2026 soft-anchor
+        # rule): the soft book cannot complete a 2-book anchor —
+        # with no third book available it is dropped and the
+        # anchor is single-book. With a second soft book the
+        # anchor reaches 3 and the soft books stay.
         thin = {"BetMGM": (-115, -105), "Kalshi": (-113, -107)}
         _f, n, anchor_books, flag, _display = consensus_fair_prob(thin)
-        self.assertEqual(n, 2)
-        self.assertIn("BetMGM", anchor_books)
-        self.assertEqual(flag, "thin sharp anchor")
+        self.assertEqual(n, 1)
+        self.assertEqual(anchor_books, ["Kalshi"])
+        self.assertEqual(flag, "single-book anchor — do not alert")
+        thin3 = {"BetMGM": (-115, -105), "BetRivers": (-112, -108),
+                 "Kalshi": (-113, -107)}
+        _f, n, anchor_books, flag, _display = consensus_fair_prob(thin3)
+        self.assertEqual(n, 3)
+        self.assertEqual(anchor_books, ["Kalshi", "BetMGM", "BetRivers"])
+        self.assertEqual(flag, "sharp anchor")
 
     def test_fallback_fills_only_to_two_books(self):
         # Exact filler rule: the anchor is built from the
@@ -168,15 +182,15 @@ class TestProps(unittest.TestCase):
         self.assertEqual(n, 2)
         self.assertNotIn("BetMGM", anchor_books)
         self.assertEqual(flag, "soft consensus — do not alert")
-        # Core has 1 book, 2 fallbacks available: only 1 used,
-        # the first in canonical order (BetMGM before BetRivers),
-        # appended after the core book.
+        # Core has 1 sharp book, 2 fallbacks available: both are
+        # used (Dec 18 2026 soft-anchor rule — soft books need a
+        # 3-book anchor), in canonical order after the core book.
         books = {"Kalshi": (-113, -107), "BetMGM": (-115, -105),
                  "BetRivers": (-112, -108)}
         _f, n, anchor_books, flag, _display = consensus_fair_prob(books)
-        self.assertEqual(n, 2)
-        self.assertEqual(anchor_books, ["Kalshi", "BetMGM"])
-        self.assertEqual(flag, "thin sharp anchor")
+        self.assertEqual(n, 3)
+        self.assertEqual(anchor_books, ["Kalshi", "BetMGM", "BetRivers"])
+        self.assertEqual(flag, "sharp anchor")
         # Core empty: both fallbacks used (soft consensus).
         books = {"BetMGM": (-115, -105), "Fanatics": (-110, -110)}
         _f, n, anchor_books, flag, _display = consensus_fair_prob(books)
@@ -232,20 +246,24 @@ class TestProps(unittest.TestCase):
     def test_display_anchor_hides_soft_filler(self):
         # Display anchor (Nov 20 2026, George): only the books
         # that actually set the fair price are shown. 1 sharp +
-        # 1 soft filler: the sharp book is duplicated in the
-        # median, so the median IS the sharp book's price and the
-        # filler is not shown — but it stays in anchor_books (the
-        # watcher still gates on the full anchor).
+        # 2 soft fillers (Dec 18 2026 soft-anchor rule: soft
+        # books need a 3-book anchor): the sharp book is
+        # triplicated in the median, so the median IS the sharp
+        # book's price and the fillers are not shown — but they
+        # stay in anchor_books (the watcher still gates on the
+        # full anchor).
         _f, n, anchor_books, flag, display = consensus_fair_prob(
-            {"Kalshi": (-113, -107), "BetMGM": (-115, -105)})
-        self.assertEqual(n, 2)
-        self.assertEqual(anchor_books, ["Kalshi", "BetMGM"])
-        self.assertEqual(flag, "thin sharp anchor")
+            {"Kalshi": (-113, -107), "BetMGM": (-115, -105),
+             "BetRivers": (-112, -108)})
+        self.assertEqual(n, 3)
+        self.assertEqual(anchor_books, ["Kalshi", "BetMGM", "BetRivers"])
+        self.assertEqual(flag, "sharp anchor")
         self.assertEqual(display, ["Kalshi"])
         r = compare_prop(
             "G", "X", "Threes", "Under", 2.5, -165,
             book_prices={"Kalshi": (-113, -107),
-                         "BetMGM": (-115, -105)})
+                         "BetMGM": (-115, -105),
+                         "BetRivers": (-112, -108)})
         self.assertIn("BetMGM", r["anchor"])
         self.assertEqual(r["anchor_display"],
                          "consensus (1 book: Kalshi)")
@@ -296,14 +314,21 @@ class TestProps(unittest.TestCase):
         # Fitted weights (Nov 20 2026): ProphetX (realized 0.40)
         # and BetOnline (0.23) are sharp — they were weight 1
         # before, which underweighted the two sharpest measured
-        # books in the feed. Each plus a soft filler is a thin
-        # sharp anchor, not a soft consensus.
+        # books in the feed. Each plus two soft fillers is a
+        # sharp anchor, not a soft consensus (Dec 18 2026
+        # soft-anchor rule: one soft filler alone no longer
+        # completes the anchor — that set is single-book).
         for book in ("ProphetX", "BetOnline"):
             _f, n, anchor_books, flag, _d = consensus_fair_prob(
-                {book: (-110, -110), "BetMGM": (-115, -105)})
-            self.assertEqual(n, 2)
+                {book: (-110, -110), "BetMGM": (-115, -105),
+                 "BetRivers": (-112, -108)})
+            self.assertEqual(n, 3)
             self.assertIn(book, anchor_books)
-            self.assertEqual(flag, "thin sharp anchor")
+            self.assertEqual(flag, "sharp anchor")
+            _f, n, anchor_books, flag, _d = consensus_fair_prob(
+                {book: (-110, -110), "BetMGM": (-115, -105)})
+            self.assertEqual(n, 1)
+            self.assertEqual(flag, "single-book anchor — do not alert")
 
     def test_fitted_weights_pinnacle_votes_at_weight_3(self):
         # Pinnacle (Nov 20 2026 correction: it DOES post props,
@@ -520,6 +545,28 @@ class TestProps(unittest.TestCase):
             {"Kalshi": (-10000, 10000), "Novig": (-110, -110)})
         self.assertEqual(n, 1)
         self.assertEqual(anchor_books, ["Novig"])
+
+
+class TestSliceRule(unittest.TestCase):
+    # Slice rule (Dec 18 2026, George): 60%+ keeps EV>=5; the
+    # 55-60% band needs EV>=8. Calibration audit on 3,925 settled
+    # NBA lines: the 55-60% tier hit 7.5pts below predicted
+    # (-5.1% ROI, n=263) while 60%+ was calibrated (+11.0% ROI).
+    def test_sixty_plus_keeps_five_ev_bar(self):
+        self.assertTrue(in_slice({"fairProb": 0.60, "bestEv": 5.0}))
+        self.assertTrue(in_slice({"fairProb": 0.72, "bestEv": 6.5}))
+        self.assertFalse(in_slice({"fairProb": 0.65, "bestEv": 4.9}))
+
+    def test_fiftyfive_to_sixty_needs_eight_ev(self):
+        self.assertFalse(in_slice({"fairProb": 0.55, "bestEv": 5.0}))
+        self.assertFalse(in_slice({"fairProb": 0.58, "bestEv": 7.9}))
+        self.assertTrue(in_slice({"fairProb": 0.58, "bestEv": 8.0}))
+        self.assertTrue(in_slice({"fairProb": 0.599, "bestEv": 12.0}))
+
+    def test_below_fiftyfive_never_slice(self):
+        self.assertFalse(in_slice({"fairProb": 0.54, "bestEv": 20.0}))
+        self.assertFalse(in_slice({"fairProb": None, "bestEv": 20.0}))
+        self.assertFalse(in_slice({"fairProb": 0.70, "bestEv": None}))
 
 
 class TestPoller(unittest.TestCase):

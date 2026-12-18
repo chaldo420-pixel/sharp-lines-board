@@ -20,7 +20,8 @@ deployed — otherwise tapping it opens the stale board for ~30s:
       Both phases back to back (handy for tests); the payload goes
       to /tmp/push_payload.json.
 
-Placeable slice: fairProb >= 0.55 AND bestEv >= 5.0 (same rule as the chat
+Placeable slice (Dec 18 2026, George): fairProb >= 0.60 AND bestEv >= 5.0,
+or 0.55 <= fairProb < 0.60 AND bestEv >= 8.0 (same rule as the chat
 watcher, run_watcher.py). Alert kinds mirror the watcher:
   - first-flag: lineKey in new flaggedToday but not in old flaggedToday,
     with in-slice values in the new snapshot.
@@ -194,7 +195,17 @@ def qualifies(r, today):
 
 
 def in_slice(r):
-    return (r.get("fairProb") or 0) >= 0.55 and (r.get("bestEv") or 0) >= 5.0
+    # Placeable slice (Dec 18 2026, George): 60%+ hit keeps the
+    # +5% EV bar; the 55-60% band needs +8% EV. Calibration audit
+    # on 3,925 settled NBA lines: the 55-60% slice tier hit 7.5
+    # points below predicted (n=263, -5.1% flat ROI) while 60%+
+    # was calibrated at +11.0% ROI, and within 55%+ the EV 5-8%
+    # cell ran -6.3% ROI vs +6.7% at EV>=8%.
+    fp = r.get("fairProb") or 0
+    ev = r.get("bestEv") or 0
+    if fp >= 0.60:
+        return ev >= 5.0
+    return fp >= 0.55 and ev >= 8.0
 
 
 # Crossed-into-slice bar (Dec 6 2026 review — George): a line that first

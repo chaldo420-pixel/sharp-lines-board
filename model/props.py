@@ -183,13 +183,15 @@ def consensus_fair_prob(book_prices, method="multiplicative",
 
     Fallback-only soft books (BetMGM, BetRivers, Fanatics):
     the anchor is built from the non-fallback candidates
-    ("core") first; soft books are added ONLY as filler, in
-    canonical anchor order, until the anchor reaches the
-    2-book minimum — 0 if core already has >= 2 books, 1 if
-    core has 1, 2 if core is empty. They therefore never sit
-    in an anchor alongside 2+ sharp books, and never pad an
-    anchor that already has 2 books. Anchor books are listed
-    in canonical anchor order.
+    ("core") first. Soft-anchor rule (Dec 18 2026, George): a
+    weight-1 book may sit in the anchor only when the anchor
+    has 3+ books — fallback books pad a sharp anchor that
+    contains a soft book up to 3, and if 3 cannot be reached
+    the soft books are dropped (sharp-only, possibly
+    single-book). Two sharp books alone stay a thin sharp
+    anchor; a soft-only set still prices as a soft consensus
+    at 2 books. Anchor books are listed in canonical anchor
+    order.
     """
     # Candidates: every non-excluded book with both Over and
     # Under prices at this line, with its no-vig fair Over
@@ -224,10 +226,35 @@ def consensus_fair_prob(book_prices, method="multiplicative",
     fallbacks = [(n, f) for n, f in candidates
                  if n.lower() in SOFT_FALLBACK_BOOKS]
     used = list(core)
-    if len(used) < 2:
-        # Fallback-only soft books fill the anchor up to the
-        # 2-book minimum, in canonical anchor order.
-        used.extend(fallbacks[:2 - len(used)])
+
+    def _has_sharp(lst):
+        return any(_anchor_weight(n) >= 2 for n, _f in lst)
+
+    def _has_soft(lst):
+        return any(_anchor_weight(n) == 1 for n, _f in lst)
+
+    # Soft-anchor rule (Dec 18 2026, George): a weight-1 (soft)
+    # book may sit in the anchor only when the anchor has 3+
+    # books. Calibration audit on 3,925 settled NBA lines: the
+    # 1-sharp + 1-soft thin anchors carried the fair-price bias
+    # (BetRivers-anchored lines -5.4pt gap, -6.2% ROI, n=366;
+    # 2-anchor sets -2.4pt gap vs -0.9pt for 3+ anchors), while
+    # Kalshi-anchored lines ran +7.0% ROI. So: pad with fallback
+    # books toward 3 when a sharp anchor contains a soft book;
+    # if 3 cannot be reached, drop the soft books (the anchor
+    # becomes sharp-only, possibly single-book). Two sharp books
+    # alone stay a thin sharp anchor, and a soft-only set still
+    # prices as a soft consensus at 2 books.
+    if len(used) < 2 or (_has_sharp(used) and _has_soft(used)
+                         and len(used) < 3):
+        for fb in fallbacks:
+            if len(used) >= 3:
+                break
+            if len(used) >= 2 and not _has_sharp(used):
+                break
+            used.append(fb)
+    if _has_sharp(used) and _has_soft(used) and len(used) < 3:
+        used = [(n, f) for n, f in used if _anchor_weight(n) >= 2]
 
     fair_overs = []
     anchor_books = []
