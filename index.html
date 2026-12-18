@@ -1241,7 +1241,7 @@ function labStepsHtml(res, cfg) {
     var fdCombined = labCombinedFdUrl(res.legs);
     if (fdCombined) {
       addAll = '<a class="lab-addall" href="' + labAttrEsc(fdCombined) + '" target="_blank" rel="noopener">Add all ' + res.legs.length + ' legs to FanDuel slip</a>' +
-        '<div class="lab-addall-note">One tap loads every leg \u2014 verified Dec 18. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay") + '; for same-game slips, if FanDuel asks, switch the slip to SGP. Then apply your boost token.</div>';
+        '<div class="lab-addall-note">One tap loads every leg \u2014 verified Dec 18; FanDuel labels same-game slips SGP on its own. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay") + ', then apply your boost token.</div>';
     } else {
       addAll = '<div class="lab-addall-note">A leg here has no FanDuel link yet \u2014 tap each leg below to add it (add link-less legs manually).</div>';
     }
