@@ -627,7 +627,8 @@ class TestPoller(unittest.TestCase):
             # 4940 + 10 = 4950 -> exactly at cap, allowed
             self.assertTrue(budget_ok("2026-11-19", 10, path))
             self.assertEqual(BUDGET_CAP, 4950)
-            self.assertEqual(BUDGET_ESTIMATE_CALLS, 33)
+            # Bulk odds (Dec 18 2026): 2 bulk calls + link allowance
+            self.assertEqual(BUDGET_ESTIMATE_CALLS, 30)
         finally:
             os.unlink(path)
 
@@ -2206,6 +2207,124 @@ class TestBetLinks(unittest.TestCase):
         self.assertIsNone(_game_link_key({"market": "other",
                                           "side": "Over 221.5",
                                           "line": 221.5}))
+
+
+class TestBulkFetch(unittest.TestCase):
+    """Bulk odds fetch (Dec 18 2026): one call per sport.
+
+    Bulk returns every upcoming event; fetch_bulk filters to
+    today's ET slate (future + live dropped) and keys payloads
+    by event id. On bulk failure (after one retry) fetch_sport
+    falls back to the per-event path.
+    """
+
+    def setUp(self):
+        import fetch_propline as fp
+        self.fp = fp
+        self.orig_get = fp._get_json
+        self.calls = []
+
+    def tearDown(self):
+        self.fp._get_json = self.orig_get
+
+    def _event(self, eid, days_ahead=0, live=False):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        et = ZoneInfo("America/New_York")
+        tip = (datetime.now(et) + timedelta(days=days_ahead)).replace(
+            hour=20, minute=0, second=0, microsecond=0)
+        return {
+            "id": eid, "live": live,
+            "away_team": "New York Knicks",
+            "home_team": "Milwaukee Bucks",
+            "commence_time": tip.astimezone(
+                ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "bookmakers": [{
+                "key": "draftkings", "title": "DraftKings",
+                "markets": [{
+                    "key": "player_points", "line_type": "main",
+                    "outcomes": [
+                        {"name": "Over", "description": "Josh Hart",
+                         "point": 11.5, "price": -110},
+                        {"name": "Under", "description": "Josh Hart",
+                         "point": 11.5, "price": -110}]}]}]}
+
+    def _stub_bulk(self, payload):
+        def fake_get(path, params, counter):
+            self.calls.append(path)
+            counter[0] += 1
+            return payload
+        self.fp._get_json = fake_get
+
+    def test_bulk_filters_future_and_live(self):
+        self._stub_bulk([self._event(1), self._event(2, days_ahead=1),
+                         self._event(3, live=True)])
+        counter = [0]
+        events, payloads = self.fp.fetch_bulk(counter)
+        self.assertEqual([ev["id"] for ev in events], [1])
+        self.assertEqual(sorted(payloads), [1])
+        self.assertEqual(counter[0], 1)  # one bulk call total
+
+    def test_bulk_payload_parses_like_per_event(self):
+        self._stub_bulk([self._event(1)])
+        counter = [0]
+        game_rows, prop_rows, n = self.fp.fetch_all(counter)
+        self.assertEqual(n, 1)
+        self.assertEqual(len(prop_rows), 1)
+        self.assertEqual(prop_rows[0]["player"], "Josh Hart")
+        self.assertEqual(counter[0], 1)
+
+    def test_bulk_zero_game_day_is_usable(self):
+        # Events exist but none today: a real 0-game day, no
+        # fallback (per-event would confirm the same 0).
+        self._stub_bulk([self._event(9, days_ahead=2)])
+        counter = [0]
+        events, payloads, used_bulk = self.fp.fetch_sport(counter)
+        self.assertTrue(used_bulk)
+        self.assertEqual(events, [])
+        self.assertEqual(payloads, {})
+
+    def test_bulk_failure_falls_back_to_per_event(self):
+        ev = self._event(7)
+
+        def fake_get(path, params, counter):
+            self.calls.append(path)
+            counter[0] += 1
+            if path == "/sports/basketball_nba/odds":
+                raise RuntimeError(f"PropLine request failed: "
+                                   f"{path} -> HTTP 503")
+            if path.endswith("/events"):
+                return [ev]
+            return ev  # per-event odds payload
+
+        self.fp._get_json = fake_get
+        counter = [0]
+        game_rows, prop_rows, n = self.fp.fetch_all(counter)
+        self.assertEqual(n, 1)
+        self.assertEqual(len(prop_rows), 1)
+        # bulk tried twice (one retry), then events + 1 odds call
+        self.assertEqual(self.calls.count(
+            "/sports/basketball_nba/odds"), 2)
+        self.assertEqual(counter[0], 4)
+
+    def test_bulk_empty_payload_falls_back(self):
+        ev = self._event(8)
+
+        def fake_get(path, params, counter):
+            self.calls.append(path)
+            counter[0] += 1
+            if path.endswith("/odds") and "/events/" not in path:
+                return []
+            if path.endswith("/events"):
+                return [ev]
+            return ev
+
+        self.fp._get_json = fake_get
+        counter = [0]
+        events, payloads, used_bulk = self.fp.fetch_sport(counter)
+        self.assertFalse(used_bulk)
+        self.assertIsNone(payloads)
+        self.assertEqual([e["id"] for e in events], [8])
 
 
 if __name__ == "__main__":

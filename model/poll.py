@@ -62,7 +62,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from fetch_propline import fetch_all, list_events, parse_game_lines, parse_props, _odds_for_event  # noqa: E402
+from fetch_propline import fetch_all, fetch_sport, list_events, parse_game_lines, parse_props, _odds_for_event  # noqa: E402
 from model import compare_row  # noqa: E402
 from props import compare_prop  # noqa: E402
 
@@ -73,11 +73,14 @@ WINDOW_END_HOUR = 23     # 23:00 ET exclusive: do NOT run 23:00-08:00
 BUDGET_CAP = 4950        # stop for the day above this (Hobby tier: 5000, since Dec 2 2026)
 # Raised 850 -> 950 Dec 1 2026 (George): the 850 cap froze the board at
 # 8:35 PM after 835 calls; 950 leaves 50 headroom under the free tier.
-# Estimate covers ONE full refresh of BOTH sports (Dec 2 2026, NHL board):
-# NBA 1 events list + up to 15 games, NHL 1 events list + up to 16 games
-# (16 = every NHL team playing). The exact check after the events lists
-# uses the real counts; this estimate only guards the pre-list check.
-BUDGET_ESTIMATE_CALLS = 33  # 1 + 15 (NBA) + 1 + 16 (NHL), pre-list estimate
+# Estimate covers ONE full refresh of BOTH sports. Bulk odds
+# (Dec 18 2026): 1 bulk call per sport = 2, plus per-event
+# best-line link calls (budget-guarded one at a time in
+# build_board; worst case a full slate of link fetches on the
+# day's first refresh, ~28). The exact check after the fetch
+# covers the per-event fallback path with real counts; this
+# estimate only guards the pre-fetch check.
+BUDGET_ESTIMATE_CALLS = 30  # 2 bulk odds + ~28 link calls worst case
 ALERT_THRESHOLD_EV = 2.0
 MAIN_CHAT_ID = "4ef1ae0c-6927-42fb-94cd-58a145a41b13"
 
@@ -448,7 +451,7 @@ def live_refresh(now_et):
         return {"status": "BUDGET_EXCEEDED", "calls": 0, "new_alerts": []}
 
     try:
-        events = list_events(counter)
+        events, payloads, used_bulk = fetch_sport(counter)
     except Exception as exc:
         if "KEY-NEEDED" in str(exc) or "credential" in str(exc).lower():
             _write_key_needed()
@@ -458,8 +461,10 @@ def live_refresh(now_et):
                     "new_alerts": []}
         raise
 
-    # Exact budget check now the event count is known.
-    if not budget_ok(date_str, len(events)):
+    # Exact budget check for the per-event fallback path (bulk
+    # already spent its 1 call; per-event odds would cost one
+    # call per game).
+    if not used_bulk and not budget_ok(date_str, len(events)):
         msg = (f"BUDGET_EXCEEDED: today {today_total(date_str)} calls + "
                f"{len(events)} event calls > cap {BUDGET_CAP}; "
                f"stopped before odds calls")
@@ -473,7 +478,9 @@ def live_refresh(now_et):
     raw_game, raw_props = [], []
     for ev in events:
         game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
-        payload = _odds_for_event(ev.get("id"), counter)
+        payload = (payloads or {}).get(ev.get("id"))
+        if payload is None:
+            payload = _odds_for_event(ev.get("id"), counter)
         raw_game.extend(parse_game_lines(payload, game_label))
         raw_props.extend(parse_props(payload, game_label))
 

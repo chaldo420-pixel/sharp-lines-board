@@ -108,7 +108,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fetch_propline import (  # noqa: E402
     SPORT_CONFIG, _odds_for_event, best_line_links,
-    list_events, parse_game_lines, parse_props)
+    fetch_sport, list_events, parse_game_lines, parse_props)
 from poll import (  # noqa: E402
     ALERT_THRESHOLD_EV, BUDGET_CAP, BUDGET_ESTIMATE_CALLS,
     in_window, run_game_rows, run_prop_rows, today_total)
@@ -898,12 +898,15 @@ def _attach_bet_links(rows, events, counter, date_str, now_et,
     return calls, with_link
 
 
-def _fetch_sport_rows(sport, events, counter):
+def _fetch_sport_rows(sport, events, counter, payloads=None):
     """Fetch + parse one sport's events. Returns
     (raw_game, raw_props, game_dates, last_tipoff).
 
     game_dates maps "Away @ Home" -> ET date string; last_tipoff
-    is the latest scheduled tip-off (ET) or None. Raises on a
+    is the latest scheduled tip-off (ET) or None. `payloads`
+    carries the bulk odds payloads keyed by event id (Dec 18
+    2026); an event missing from it (or payloads=None on the
+    per-event fallback path) is fetched per-event. Raises on a
     fetch failure — the caller decides what to do with it.
     """
     game_dates = {}
@@ -920,7 +923,10 @@ def _fetch_sport_rows(sport, events, counter):
     raw_game, raw_props = [], []
     for ev in events:
         game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
-        payload = _odds_for_event(ev.get("id"), counter, sport=sport)
+        payload = (payloads or {}).get(ev.get("id"))
+        if payload is None:
+            payload = _odds_for_event(ev.get("id"), counter,
+                                      sport=sport)
         raw_game.extend(parse_game_lines(payload, game_label))
         raw_props.extend(parse_props(payload, game_label, sport=sport))
     last_tipoff = max(tipoffs) if tipoffs else None
@@ -1051,20 +1057,29 @@ def build(now_et):
               f"{BUDGET_CAP}; no refresh, no API calls")
         return "BUDGET_EXCEEDED", 0
 
-    nba_events = list_events(counter)
-    nhl_events = list_events(counter, "hockey_nhl")
+    # Bulk odds first (Dec 18 2026): 1 call per sport carrying
+    # every game's odds. A sport whose bulk fetch fails falls
+    # back to the per-event path (events list + one odds call
+    # per game), budget-checked exactly below.
+    nba_events, nba_payloads, nba_bulk = fetch_sport(counter)
+    nhl_events, nhl_payloads, nhl_bulk = fetch_sport(
+        counter, "hockey_nhl")
 
-    if not budget_ok(date_str, len(nba_events) + len(nhl_events)):
+    fallback_calls = ((0 if nba_bulk else len(nba_events))
+                      + (0 if nhl_bulk else len(nhl_events)))
+    if fallback_calls and not budget_ok(date_str, fallback_calls):
         print(f"BUDGET_EXCEEDED: today {today_total(date_str, _log_path())} "
-              f"calls + {len(nba_events)} NBA + {len(nhl_events)} NHL event "
+              f"calls + {fallback_calls} fallback event "
               f"calls > cap {BUDGET_CAP}; stopped before odds calls")
-        _log_calls(date_str, counter[0], note="events lists only, "
-                   "stopped on budget")
+        _log_calls(date_str, counter[0], note="bulk fallback stopped "
+                   "on budget")
         return "BUDGET_EXCEEDED", counter[0]
 
-    nba_raw = _fetch_sport_rows("basketball_nba", nba_events, counter)
+    nba_raw = _fetch_sport_rows("basketball_nba", nba_events, counter,
+                                payloads=nba_payloads)
     try:
-        nhl_raw = _fetch_sport_rows("hockey_nhl", nhl_events, counter)
+        nhl_raw = _fetch_sport_rows("hockey_nhl", nhl_events, counter,
+                                    payloads=nhl_payloads)
         nhl_fetch_ok = True
     except Exception as exc:
         print(f"NHL: odds fetch failed ({exc}) — keeping previous "
@@ -1073,9 +1088,12 @@ def build(now_et):
         nhl_fetch_ok = False
 
     _log_calls(date_str, counter[0],
-               note=f"NBA {len(nba_events)} events, {len(nba_raw[0])} game "
+               note=f"NBA {len(nba_events)} events"
+                    f"{' (bulk)' if nba_bulk else ' (per-event)'}, "
+                    f"{len(nba_raw[0])} game "
                     f"rows, {len(nba_raw[1])} prop groups; "
                     f"NHL {len(nhl_events)} events"
+                    f"{' (bulk)' if nhl_bulk else ' (per-event)'}"
                     + (f", {len(nhl_raw[0])} game rows, "
                        f"{len(nhl_raw[1])} prop groups"
                        if nhl_fetch_ok else " (fetch failed)"))

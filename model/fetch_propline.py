@@ -10,9 +10,11 @@ API (verified against PropLine docs, Nov 19 2026):
           player_rebounds,player_assists,player_threes
         &bookmakers=draftkings,pinnacle,bookmaker,fanduel,betmgm,hard_rock_bet
   * Billing: "1 request = 1 debit" per odds call; markets are a free
-    filter, not a credit multiplier. So one refresh costs
-    1 (events list) + N (one odds call per NBA game today, ~12).
-    Free tier: 1,000 requests/day, no card.
+    filter, not a credit multiplier. Since Dec 18 2026 one refresh
+    costs 1 bulk odds call per sport (GET /sports/{sport}/odds,
+    full props verified against per-game pulls) plus per-event
+    best-line link calls; the per-event odds path remains as the
+    fallback when bulk fails.
   * Response shape is the-odds-api compatible:
     bookmakers[].markets[].outcomes[] with outcome "price" in
     AMERICAN odds (e.g. 240 / -333), "point" the handicap/line,
@@ -221,17 +223,19 @@ def _get_json(path, params, counter):
         raise RuntimeError(f"PropLine request failed: {path} -> {exc}") from exc
 
 
-def list_events(counter, sport=SPORT):
-    """Return today's events for a sport (list of dicts).
+def _filter_today(events):
+    """Keep events tipping today (America/New_York), not live.
 
-    Keeps events whose commence_time falls on today's date in
-    America/New_York and which are not flagged live.
+    Shared by the /events list and the bulk /odds payload (bulk
+    returns every upcoming event, so future slates must be
+    dropped client-side; bulk events carry the same
+    commence_time/live fields — verified Dec 18 2026).
     """
-    data = _get_json(f"/sports/{sport}/events", {}, counter)
-    events = data if isinstance(data, list) else data.get("events", [])
     today = datetime.now(ET).date()
     kept = []
     for ev in events:
+        if not isinstance(ev, dict):
+            continue
         ct = ev.get("commence_time")
         if not ct:
             continue
@@ -245,6 +249,96 @@ def list_events(counter, sport=SPORT):
             continue
         kept.append(ev)
     return kept
+
+
+def list_events(counter, sport=SPORT):
+    """Return today's events for a sport (list of dicts).
+
+    Keeps events whose commence_time falls on today's date in
+    America/New_York and which are not flagged live.
+    """
+    data = _get_json(f"/sports/{sport}/events", {}, counter)
+    events = data if isinstance(data, list) else data.get("events", [])
+    return _filter_today(events)
+
+
+def _bulk_odds(counter, sport=SPORT, use_filter=True):
+    """One bulk odds call for a whole sport (Dec 18 2026).
+
+    GET /sports/{sport}/odds returns every upcoming event with
+    the same per-event shape (bookmakers/markets/outcomes) as
+    the per-event endpoint — verified Dec 18 2026: NBA bulk
+    89,822 outcomes in 1 call vs 89,669 across 13 per-game
+    calls (21 outcomes unique to per-game, lines moving
+    between pulls); NHL 1 vs 9 calls (2 unique). Same 400
+    retry-unfiltered guard as _odds_for_event.
+    """
+    markets = GAME_MARKETS + _sport_config(sport)["prop_markets"]
+    params = {"markets": ",".join(markets)}
+    if use_filter:
+        params["bookmakers"] = ",".join(BOOKMAKERS)
+    try:
+        return _get_json(f"/sports/{sport}/odds", params, counter)
+    except RuntimeError as exc:
+        if use_filter and "HTTP 400" in str(exc):
+            return _get_json(
+                f"/sports/{sport}/odds",
+                {"markets": ",".join(markets)}, counter)
+        raise
+
+
+def fetch_bulk(counter, sport=SPORT):
+    """Bulk fetch for one sport. Returns (events, payloads).
+
+    events: today's events (ET, not live), filtered from the
+    bulk payload. payloads: {event_id: event payload} for
+    those events — each payload parses exactly like a
+    per-event odds response. One retry on HTTP failure;
+    raises RuntimeError when bulk still fails or returns no
+    usable payload (not a non-empty list of event dicts), so
+    the caller can fall back to the per-event path. A bulk
+    payload with events but none today is usable (a 0-game
+    day) and returns ([], {}).
+    """
+    last_exc = None
+    for _attempt in range(2):
+        try:
+            data = _bulk_odds(counter, sport=sport)
+            break
+        except RuntimeError as exc:
+            last_exc = exc
+    else:
+        raise last_exc
+    if not isinstance(data, list) or not data:
+        raise RuntimeError(
+            f"PropLine bulk odds unusable for {sport}: "
+            f"{type(data).__name__} payload")
+    if not any(isinstance(ev, dict) and ev.get("id") is not None
+               for ev in data):
+        raise RuntimeError(
+            f"PropLine bulk odds unusable for {sport}: "
+            f"no event ids in payload")
+    events = _filter_today(data)
+    payloads = {ev.get("id"): ev for ev in events}
+    return events, payloads
+
+
+def fetch_sport(counter, sport=SPORT):
+    """Events + odds payloads for one sport, bulk first.
+
+    Returns (events, payloads, used_bulk). On bulk failure
+    (after its retry) falls back to the per-event path:
+    payloads is None and the caller fetches each event with
+    _odds_for_event (and budget-checks len(events) first).
+    """
+    try:
+        events, payloads = fetch_bulk(counter, sport=sport)
+        return events, payloads, True
+    except RuntimeError as exc:
+        print(f"BULK: {sport} bulk fetch failed ({exc}); "
+              f"falling back to per-event pulls")
+    events = list_events(counter, sport)
+    return events, None, False
 
 
 def _odds_for_event(event_id, counter, use_filter=True, sport=SPORT):
@@ -626,14 +720,18 @@ def parse_props(payload, game_label, sport=SPORT):
 def fetch_all(counter, sport=SPORT):
     """One full refresh. Returns (game_rows, prop_rows, n_events).
 
-    `counter` is a mutable [int] counting HTTP calls. Raises
-    RuntimeError (KEY-NEEDED etc.) before any call if no key.
+    Bulk odds first (1 call per sport, Dec 18 2026); per-event
+    pulls only as the fallback when bulk fails. `counter` is a
+    mutable [int] counting HTTP calls.
     """
-    events = list_events(counter, sport)
+    events, payloads, _used_bulk = fetch_sport(counter, sport)
     game_rows, prop_rows = [], []
     for ev in events:
         game_label = f"{ev.get('away_team')} @ {ev.get('home_team')}"
-        payload = _odds_for_event(ev.get("id"), counter, sport=sport)
+        payload = (payloads or {}).get(ev.get("id"))
+        if payload is None:
+            payload = _odds_for_event(ev.get("id"), counter,
+                                      sport=sport)
         game_rows.extend(parse_game_lines(payload, game_label))
         prop_rows.extend(parse_props(payload, game_label, sport=sport))
     return game_rows, prop_rows, len(events)
