@@ -1164,6 +1164,34 @@ function labCombinedDkUrl(legs) {
   }
   return base + "?outcomes=" + outs.join(",");
 }
+// FanDuel deep links carry one selection as
+// ?marketId=<id>&selectionId=<id>. The combined form joins legs as
+// marketId[]=/selectionId[]= array pairs. Verified Dec 18 2026
+// (George, live): a cross-game 2-leg link in this format loaded
+// both legs on the slip in one tap. (Dec 6 2026 tested plain
+// repeated pairs and comma-separated values — both rejected with
+// "Selection not added"; the [] array form was not among them.)
+// Joining per-leg fdLinks this way reproduces PropLine's
+// /bet-links/parlay output byte-for-byte.
+function labFdIds(link) {
+  if (!link) return null;
+  var q = String(link).split("?")[1] || "";
+  var m = q.match(/(?:^|&)marketId=([^&]*)/);
+  var s = q.match(/(?:^|&)selectionId=([^&]*)/);
+  return (m && s) ? { marketId: m[1], selectionId: s[1] } : null;
+}
+function labCombinedFdUrl(legs) {
+  if (!legs || !legs.length) return null;
+  var base = String(legs[0].link || "").split("?")[0];
+  if (!base) return null;
+  var pairs = [];
+  for (var i = 0; i < legs.length; i++) {
+    var ids = labFdIds(legs[i].link);
+    if (!ids) return null;
+    pairs.push("marketId[]=" + ids.marketId + "&selectionId[]=" + ids.selectionId);
+  }
+  return base + "?" + pairs.join("&");
+}
 function labStepsHtml(res, cfg) {
   var bookName = cfg.book === "DK" ? "DraftKings" : "FanDuel";
   var boostStep;
@@ -1210,7 +1238,13 @@ function labStepsHtml(res, cfg) {
         '<div class="lab-addall-note">One tap adds every leg \u2014 verified Dec 6. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay") + ', then apply your boost token.</div>';
     }
   } else {
-    addAll = '<div class="lab-addall-note">FanDuel takes one selection per link (combined link tested Dec 6, both formats rejected) \u2014 tap each leg below to add it.</div>';
+    var fdCombined = labCombinedFdUrl(res.legs);
+    if (fdCombined) {
+      addAll = '<a class="lab-addall" href="' + labAttrEsc(fdCombined) + '" target="_blank" rel="noopener">Add all ' + res.legs.length + ' legs to FanDuel slip</a>' +
+        '<div class="lab-addall-note">One tap loads every leg \u2014 verified Dec 18. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay") + '; for same-game slips, if FanDuel asks, switch the slip to SGP. Then apply your boost token.</div>';
+    } else {
+      addAll = '<div class="lab-addall-note">A leg here has no FanDuel link yet \u2014 tap each leg below to add it (add link-less legs manually).</div>';
+    }
   }
   var skipNote = (res.score !== undefined && res.score <= 0)
     ? '<div class="lab-skip-note">Below the +EV bar at current prices \u2014 steps shown so you can place it anyway.</div>'
