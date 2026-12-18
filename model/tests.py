@@ -627,8 +627,9 @@ class TestPoller(unittest.TestCase):
             # 4940 + 10 = 4950 -> exactly at cap, allowed
             self.assertTrue(budget_ok("2026-11-19", 10, path))
             self.assertEqual(BUDGET_CAP, 4950)
-            # Bulk odds (Dec 18 2026): 2 bulk calls + link allowance
-            self.assertEqual(BUDGET_ESTIMATE_CALLS, 30)
+            # Bulk odds (Dec 18 2026): 3 bulk calls (NBA/NHL/NFL)
+            # + link allowance
+            self.assertEqual(BUDGET_ESTIMATE_CALLS, 40)
         finally:
             os.unlink(path)
 
@@ -1928,7 +1929,7 @@ class TestBetLinks(unittest.TestCase):
         self.orig_budget = bb.budget_ok
         self.orig_log = bb._log_calls
         self.fetched = []
-        bb._load_prev_links = lambda now_et, section=None: {}
+        bb._load_prev_links = lambda now_et, section=None, upcoming=False: {}
         bb.budget_ok = lambda ds, n: True
         bb._log_calls = lambda ds, n, note="": None
         bb.best_line_links = self._stub_links
@@ -2081,7 +2082,7 @@ class TestBetLinks(unittest.TestCase):
         row = self._prop_row(best_ev=1.5)
         key = line_key(row)
         self.bb._load_prev_links = (
-            lambda now_et, section=None: {key: ("https://dk/prev",
+            lambda now_et, section=None, upcoming=False: {key: ("https://dk/prev",
                                                  "https://fd/prev")})
         calls, with_link = self._attach([row])
         self.assertEqual(calls, 0)
@@ -2102,7 +2103,7 @@ class TestBetLinks(unittest.TestCase):
         row["fd"] = -115
         key = line_key(row)
         self.bb._load_prev_links = (
-            lambda now_et, section=None: {key: ("https://dk/prev",
+            lambda now_et, section=None, upcoming=False: {key: ("https://dk/prev",
                                                  None)})
         calls, with_link = self._attach([row])
         self.assertEqual(calls, 1)
@@ -2118,7 +2119,7 @@ class TestBetLinks(unittest.TestCase):
         row["fd"] = None
         key = line_key(row)
         self.bb._load_prev_links = (
-            lambda now_et, section=None: {key: ("https://dk/prev",
+            lambda now_et, section=None, upcoming=False: {key: ("https://dk/prev",
                                                  None)})
         calls, with_link = self._attach([row])
         self.assertEqual(calls, 0)
@@ -2325,6 +2326,229 @@ class TestBulkFetch(unittest.TestCase):
         self.assertFalse(used_bulk)
         self.assertIsNone(payloads)
         self.assertEqual([e["id"] for e in events], [8])
+
+
+class TestNFL(unittest.TestCase):
+    """NFL paper board (Dec 18 2026): config, upcoming-window
+    flagging, section pruning, recorder rule, tracker grading.
+    NFL is paper-only; NFL keys must never enter the NBA files.
+    """
+
+    def _row(self, game_date="2026-12-24", ev=6.0, anchor=("Pinnacle",
+                                                          "Novig")):
+        return {"kind": "prop", "gameDate": game_date,
+                "game": "Denver Broncos @ Kansas City Chiefs",
+                "player": "Patrick Mahomes",
+                "market": "Passing Yards", "side": "Over",
+                "line": 249.5, "bestEv": ev, "fairProb": 0.62,
+                "bestBook": "DraftKings", "dk": -110, "fd": -115,
+                "anchor": list(anchor)}
+
+    def test_nfl_config_markets(self):
+        import fetch_propline as fp
+        cfg = fp.SPORT_CONFIG["football_nfl"]
+        self.assertEqual(cfg["prop_display"], {
+            "player_pass_yds": "Passing Yards",
+            "player_rush_yds": "Rushing Yards",
+            "player_reception_yds": "Receiving Yards",
+            "player_receptions": "Receptions",
+            "player_pass_tds": "Pass Touchdowns"})
+        self.assertEqual(set(cfg["prop_markets"]),
+                         set(cfg["prop_display"]))
+
+    def test_bulk_window_keeps_upcoming_days(self):
+        import fetch_propline as fp
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        et = ZoneInfo("America/New_York")
+        now = datetime.now(et)
+
+        def ev(eid, days, live=False):
+            tip = (now + timedelta(days=days)).replace(
+                hour=20, minute=0, second=0, microsecond=0)
+            return {"id": eid, "live": live,
+                    "commence_time": tip.astimezone(
+                        ZoneInfo("UTC")).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"),
+                    "bookmakers": []}
+
+        events = [ev(1, 0), ev(2, 3), ev(3, 9), ev(4, 2, live=True),
+                  ev(5, -1)]
+        kept = [e["id"] for e in fp._filter_today(events, days_ahead=8)]
+        self.assertEqual(kept, [1, 2])  # window + not live + not past
+        kept0 = [e["id"] for e in fp._filter_today(events)]
+        self.assertEqual(kept0, [1])
+
+    def test_qualifies_upcoming_window(self):
+        today = "2026-12-18"
+        future = self._row(game_date="2026-12-24")
+        self.assertTrue(_qualifies(future, today, upcoming=True))
+        self.assertFalse(_qualifies(future, today))  # NBA rule: today only
+        past = self._row(game_date="2026-12-17")
+        self.assertFalse(_qualifies(past, today, upcoming=True))
+        soft = self._row(anchor=("BetRivers",))
+        self.assertFalse(_qualifies(soft, today, upcoming=True))
+
+    def test_flagged_today_persists_across_days(self):
+        import build_board as bb
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        orig = bb._read_board
+        key_future = ("2026-12-24|Denver Broncos @ Kansas City Chiefs|"
+                      "Patrick Mahomes|Passing Yards|Over|249.5")
+        key_past = ("2026-12-17|Denver Broncos @ Kansas City Chiefs|"
+                    "Patrick Mahomes|Passing Yards|Over|249.5")
+        bb._read_board = lambda: {"nfl": {
+            "snapshotAt": "2026-12-17T12:00:00-05:00",
+            "flaggedToday": [key_future, key_past]}}
+        try:
+            now_et = datetime(2026, 12, 18, 12, 0,
+                              tzinfo=ZoneInfo("America/New_York"))
+            got = _load_flagged_today(now_et, section="nfl",
+                                      upcoming=True)
+            self.assertEqual(got, [key_future])
+            # NBA rule would drop both (snapshot not dated today)
+            self.assertEqual(
+                _load_flagged_today(now_et, section="nfl"), [])
+        finally:
+            bb._read_board = orig
+
+    def test_prune_upcoming_section(self):
+        import build_board as bb
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_et = datetime(2026, 12, 24, 21, 0,
+                          tzinfo=ZoneInfo("America/New_York"))
+        sec = {
+            "kickoffs": {
+                "Denver Broncos @ Kansas City Chiefs":
+                    "2026-12-24T20:15:00-05:00",
+                "Buffalo Bills @ New England Patriots":
+                    "2026-12-27T13:00:00-05:00"},
+            "rows": [
+                self._row(),
+                dict(self._row(game_date="2026-12-27"),
+                     game="Buffalo Bills @ New England Patriots"),
+                dict(self._row(game_date="2026-12-20"),
+                     game="Old Game")],
+            "flaggedToday": [
+                "2026-12-27|Buffalo Bills @ New England Patriots|"
+                "Josh Allen|Passing Yards|Over|249.5",
+                "2026-12-20|Old Game|X|Passing Yards|Over|249.5"],
+            "rowCount": 3}
+        out = bb._prune_upcoming_section(sec, now_et)
+        self.assertEqual([r["game"] for r in out["rows"]],
+                         ["Buffalo Bills @ New England Patriots"])
+        self.assertEqual(out["rowCount"], 1)
+        self.assertEqual(len(out["flaggedToday"]), 1)
+
+    def test_recorder_rule_and_key_separation(self):
+        import run_nfl_recorder as rec
+        today = "2026-12-18"
+        self.assertTrue(rec.nfl_qualifies(self._row(), today))
+        self.assertFalse(rec.nfl_qualifies(
+            self._row(game_date="2026-12-17"), today))
+        self.assertFalse(rec.nfl_qualifies(
+            self._row(ev=1.5), today))
+        suppressed = dict(self._row(), suppressed=True)
+        self.assertFalse(rec.nfl_qualifies(suppressed, today))
+        self.assertFalse(rec.nfl_qualifies(
+            self._row(anchor=("BetRivers", "Fanatics")), today))
+        game = {"kind": "game", "gameDate": "2026-12-24",
+                "game": "Denver Broncos @ Kansas City Chiefs",
+                "player": "", "market": "moneyline",
+                "side": "Kansas City Chiefs ML", "line": None,
+                "bestEv": 4.0, "anchor": ["Pinnacle (no-vig)"]}
+        self.assertTrue(rec.nfl_qualifies(game, today))
+        game_bad = dict(game, anchor=["Novig"])
+        self.assertFalse(rec.nfl_qualifies(game_bad, today))
+
+    def test_tracker_grading(self):
+        import nfl_results_tracker as tr
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_et = datetime(2026, 12, 28, 9, 0,
+                          tzinfo=ZoneInfo("America/New_York"))
+        score_ev = {
+            "id": 123, "home_team": "Kansas City Chiefs",
+            "away_team": "Denver Broncos",
+            "home_score": 27, "away_score": 20,
+            "commence_time": "2026-12-25T01:15:00Z"}
+        results = {"bookmakers": [{"key": "draftkings", "markets": [{
+            "key": "player_pass_yds", "outcomes": [
+                {"name": "Over", "description": "Patrick Mahomes",
+                 "point": 249.5, "actual_value": 275.0,
+                 "resolution": "won"}]}]}]}
+        parsed = {"gameDate": "2026-12-24",
+                  "game": "Denver Broncos @ Kansas City Chiefs",
+                  "player": "Patrick Mahomes",
+                  "market": "Passing Yards", "side": "Over",
+                  "line": 249.5}
+        status, detail, actual = tr.grade_line(
+            parsed, score_ev, results, now_et)
+        self.assertEqual(status, "won")
+        self.assertEqual(actual, 275.0)
+        under = dict(parsed, side="Under")
+        self.assertEqual(tr.grade_line(under, score_ev, results,
+                                       now_et)[0], "lost")
+        # integer line push
+        tds = dict(parsed, market="Pass Touchdowns", line=2.0)
+        results2 = {"bookmakers": [{"key": "draftkings", "markets": [{
+            "key": "player_pass_tds", "outcomes": [
+                {"name": "Over", "description": "Patrick Mahomes",
+                 "point": 2.0, "actual_value": 2.0,
+                 "resolution": "push"}]}]}]}
+        self.assertEqual(tr.grade_line(tds, score_ev, results2,
+                                       now_et)[0], "push")
+        # no actual >24h after kickoff -> void; before -> pending
+        dnp = dict(parsed, player="Nobody")
+        self.assertEqual(tr.grade_line(dnp, score_ev, results,
+                                       now_et)[0], "void")
+        early = datetime(2026, 12, 25, 9, 0,
+                         tzinfo=ZoneInfo("America/New_York"))
+        self.assertEqual(tr.grade_line(dnp, score_ev, results,
+                                       early)[0], "pending")
+        # game line via scores
+        ml = {"gameDate": "2026-12-24",
+              "game": "Denver Broncos @ Kansas City Chiefs",
+              "player": "", "market": "moneyline",
+              "side": "Kansas City Chiefs ML", "line": None}
+        self.assertEqual(tr.grade_line(ml, score_ev, None,
+                                       now_et)[0], "won")
+        # not final -> pending
+        live = dict(score_ev, home_score=None)
+        self.assertEqual(tr.grade_line(parsed, live, results,
+                                       now_et)[0], "pending")
+
+    def test_tracker_match_and_candidate_slice(self):
+        import nfl_results_tracker as tr
+        events = [{"id": 123, "home_team": "Kansas City Chiefs",
+                   "away_team": "Denver Broncos",
+                   "commence_time": "2026-12-25T01:15:00Z",
+                   "home_score": 27, "away_score": 20}]
+        # 01:15Z Dec 25 = 20:15 ET Dec 24
+        ev = tr.match_score_event(
+            "Denver Broncos @ Kansas City Chiefs", "2026-12-24",
+            events)
+        self.assertIsNotNone(ev)
+        self.assertIsNone(tr.match_score_event(
+            "Denver Broncos @ Kansas City Chiefs", "2026-12-25",
+            events))
+        records = {
+            "k1": {"market": "Passing Yards", "status": "won",
+                   "fairProb": 0.62, "bestEv": 6.0, "bestOdds": -110},
+            "k2": {"market": "Passing Yards", "status": "lost",
+                   "fairProb": 0.57, "bestEv": 6.0, "bestOdds": -110},
+            "k3": {"market": "Receptions", "status": "won",
+                   "fairProb": 0.57, "bestEv": 9.0, "bestOdds": 100}}
+        cs = tr.candidate_slice(records)
+        # tiered: k1 (60/5) + k3 (55-60/8); k2 fails EV>=8
+        self.assertEqual(cs["tiered"]["lines"], 2)
+        self.assertEqual(cs["tiered"]["wins"], 2)
+        # old 55/5 keeps all three
+        self.assertEqual(cs["old_55_5"]["lines"], 3)
+        self.assertEqual(
+            cs["tiered_by_market"]["Passing Yards"]["lines"], 1)
 
 
 if __name__ == "__main__":

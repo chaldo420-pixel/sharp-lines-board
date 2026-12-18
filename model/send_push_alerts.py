@@ -128,6 +128,13 @@ SPORT_FILTER_ENABLED = True
 # pushable when the gate flips on.
 NHL_PUSH_ENABLED = False
 
+# NFL (Dec 18 2026) is paper-only with NO push path at all:
+# this sender diffs only the top level (NBA) and the gated
+# "nhl" section. The board's "nfl" section is never read here,
+# so no NFL line can ever be prepared or sent. Do not add an
+# NFL diff without George's go-live decision (Feb 16, 2027
+# re-judgment).
+
 SPORT_TAG_NBA = "notify_nba"
 SPORT_TAG_NHL = "notify_nhl"
 

@@ -102,6 +102,28 @@ SPORT_CONFIG = {
             "goalie_saves": "Goalie Saves",
         },
     },
+    "football_nfl": {
+        # NFL paper board (Dec 18 2026, George): standard O/U
+        # props + game lines, paper-only. Pass Touchdowns is
+        # two-sided at DK/FD (Over/Under 1.5 etc. — verified in
+        # the Dec 18 bulk probe: 30 Over + 30 Under each), so
+        # the DK-governs rule keeps it; the milestone ladders
+        # ("250+ Passing Yards", "2+ Passing Touchdowns") are
+        # non-Over/Under outcomes in the same markets and are
+        # dropped by parse_props. Anytime TD (Yes-only at
+        # DK/FD) is NOT listed — same call as NHL Goals.
+        "prop_markets": ("player_pass_yds", "player_rush_yds",
+                         "player_reception_yds",
+                         "player_receptions",
+                         "player_pass_tds"),
+        "prop_display": {
+            "player_pass_yds": "Passing Yards",
+            "player_rush_yds": "Rushing Yards",
+            "player_reception_yds": "Receiving Yards",
+            "player_receptions": "Receptions",
+            "player_pass_tds": "Pass Touchdowns",
+        },
+    },
 }
 
 
@@ -223,15 +245,19 @@ def _get_json(path, params, counter):
         raise RuntimeError(f"PropLine request failed: {path} -> {exc}") from exc
 
 
-def _filter_today(events):
-    """Keep events tipping today (America/New_York), not live.
+def _filter_today(events, days_ahead=0):
+    """Keep events tipping in [today, today+days_ahead] ET, not live.
 
     Shared by the /events list and the bulk /odds payload (bulk
     returns every upcoming event, so future slates must be
     dropped client-side; bulk events carry the same
     commence_time/live fields — verified Dec 18 2026).
+    days_ahead=0 is the NBA/NHL daily slate; NFL uses a rolling
+    multi-day window (its props post days before kickoff).
     """
+    from datetime import timedelta
     today = datetime.now(ET).date()
+    last = today + timedelta(days=days_ahead)
     kept = []
     for ev in events:
         if not isinstance(ev, dict):
@@ -243,7 +269,8 @@ def _filter_today(events):
             dt = datetime.fromisoformat(ct.replace("Z", "+00:00"))
         except ValueError:
             continue
-        if dt.astimezone(ET).date() != today:
+        d = dt.astimezone(ET).date()
+        if d < today or d > last:
             continue
         if ev.get("live"):
             continue
@@ -287,18 +314,18 @@ def _bulk_odds(counter, sport=SPORT, use_filter=True):
         raise
 
 
-def fetch_bulk(counter, sport=SPORT):
+def fetch_bulk(counter, sport=SPORT, days_ahead=0):
     """Bulk fetch for one sport. Returns (events, payloads).
 
-    events: today's events (ET, not live), filtered from the
-    bulk payload. payloads: {event_id: event payload} for
-    those events — each payload parses exactly like a
-    per-event odds response. One retry on HTTP failure;
-    raises RuntimeError when bulk still fails or returns no
-    usable payload (not a non-empty list of event dicts), so
-    the caller can fall back to the per-event path. A bulk
-    payload with events but none today is usable (a 0-game
-    day) and returns ([], {}).
+    events: events tipping in [today, today+days_ahead] ET
+    (not live), filtered from the bulk payload. payloads:
+    {event_id: event payload} for those events — each payload
+    parses exactly like a per-event odds response. One retry
+    on HTTP failure; raises RuntimeError when bulk still fails
+    or returns no usable payload (not a non-empty list of
+    event dicts), so the caller can fall back to the
+    per-event path. A bulk payload with events but none in
+    the window is usable (a 0-game day) and returns ([], {}).
     """
     last_exc = None
     for _attempt in range(2):
@@ -318,26 +345,30 @@ def fetch_bulk(counter, sport=SPORT):
         raise RuntimeError(
             f"PropLine bulk odds unusable for {sport}: "
             f"no event ids in payload")
-    events = _filter_today(data)
+    events = _filter_today(data, days_ahead=days_ahead)
     payloads = {ev.get("id"): ev for ev in events}
     return events, payloads
 
 
-def fetch_sport(counter, sport=SPORT):
+def fetch_sport(counter, sport=SPORT, days_ahead=0):
     """Events + odds payloads for one sport, bulk first.
 
     Returns (events, payloads, used_bulk). On bulk failure
     (after its retry) falls back to the per-event path:
     payloads is None and the caller fetches each event with
     _odds_for_event (and budget-checks len(events) first).
+    The fallback event list uses the same window filter.
     """
     try:
-        events, payloads = fetch_bulk(counter, sport=sport)
+        events, payloads = fetch_bulk(counter, sport=sport,
+                                      days_ahead=days_ahead)
         return events, payloads, True
     except RuntimeError as exc:
         print(f"BULK: {sport} bulk fetch failed ({exc}); "
               f"falling back to per-event pulls")
-    events = list_events(counter, sport)
+    data = _get_json(f"/sports/{sport}/events", {}, counter)
+    raw = data if isinstance(data, list) else data.get("events", [])
+    events = _filter_today(raw, days_ahead=days_ahead)
     return events, None, False
 
 

@@ -80,7 +80,7 @@ BUDGET_CAP = 4950        # stop for the day above this (Hobby tier: 5000, since 
 # day's first refresh, ~28). The exact check after the fetch
 # covers the per-event fallback path with real counts; this
 # estimate only guards the pre-fetch check.
-BUDGET_ESTIMATE_CALLS = 30  # 2 bulk odds + ~28 link calls worst case
+BUDGET_ESTIMATE_CALLS = 40  # 3 bulk odds (NBA/NHL/NFL) + link calls worst case
 ALERT_THRESHOLD_EV = 2.0
 MAIN_CHAT_ID = "4ef1ae0c-6927-42fb-94cd-58a145a41b13"
 

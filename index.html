@@ -87,6 +87,18 @@
       --accent-dim: #e0f2fe;
     }
   }
+  /* NFL green theme (Dec 18 2026, paper trial): same accent-only
+     mechanism as NHL. */
+  body.sport-nfl {
+    --accent: #4ade80;
+    --accent-dim: #14532d;
+  }
+  @media (prefers-color-scheme: light) {
+    body.sport-nfl {
+      --accent: #15803d;
+      --accent-dim: #dcfce7;
+    }
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -456,6 +468,7 @@
         <select id="labSport">
           <option value="nba">NBA</option>
           <option value="nhl">NHL</option>
+          <option value="nfl">NFL (paper)</option>
         </select>
       </label>
       <label>Book
@@ -543,6 +556,7 @@
       <p>A prop&rsquo;s fair price is a sharp consensus anchor (Pinnacle, Novig, ProphetX, Kalshi and the other sharp books) excluding both DraftKings and FanDuel. Game lines use a Pinnacle no-vig price at the same line only.</p>
       <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The placeable slice &mdash; the lines worth betting &mdash; is 60%+ estimated hit rate at +5% EV, or 55&ndash;60% at +8% EV. The board refreshes every 5 min, 8 AM until the last game tips off.</p>
       <p>NHL is a paper trial for now: the lines are tracked and graded, but there are no NHL pushes and no real bets yet.</p>
+      <p>NFL is a paper trial too (since Dec 18, 2026): Passing/Rushing/Receiving Yards, Receptions, and Pass Touchdowns plus game lines, tracked and graded through the Super Bowl, with no NFL pushes and no real bets. It is re-judged Feb 16, 2027.</p>
     </div>
   </div>
   <div class="settings-overlay hidden" id="detailOverlay">
@@ -576,8 +590,18 @@ var SHORT_NAMES = {
 var SPORT_TABS = [
   { id: "nba", label: "NBA" },
   { id: "nhl", label: "NHL" },
+  { id: "nfl", label: "NFL" },
   { id: "lab", label: "Parlay Lab" }
 ];
+
+// Board section per sport (Dec 18 2026, NFL paper trial): the top
+// level is NBA; "nhl" and "nfl" keys hold the same shape. NFL is
+// paper-only: tracked and graded, no pushes, no real bets.
+function sportSection(sport) {
+  if (sport === "nhl") return (data && data.nhl) || {};
+  if (sport === "nfl") return (data && data.nfl) || {};
+  return data || {};
+}
 
 var data = null;
 var activeGame = "all";
@@ -615,7 +639,7 @@ try {
 
 try {
   var savedSport = localStorage.getItem("sl-sport");
-  if (savedSport === "nba" || savedSport === "nhl") activeSport = savedSport;
+  if (savedSport === "nba" || savedSport === "nhl" || savedSport === "nfl") activeSport = savedSport;
 } catch (e) {}
 
 // NHL ice-blue theme (Dec 2 2026): the accent variable is the
@@ -624,7 +648,10 @@ try {
 // buttons, hit rate, toggles). Called on load and in render()
 // so it follows the persisted sport tab and every tab switch.
 function applySportTheme() {
-  try { document.body.classList.toggle("sport-nhl", activeSport === "nhl"); } catch (e) {}
+  try {
+    document.body.classList.toggle("sport-nhl", activeSport === "nhl");
+    document.body.classList.toggle("sport-nfl", activeSport === "nfl");
+  } catch (e) {}
 }
 applySportTheme();
 
@@ -902,6 +929,7 @@ function applyLabTheme() {
   try {
     var sel = $("labSport");
     document.body.classList.toggle("sport-nhl", !!sel && sel.value === "nhl");
+    document.body.classList.toggle("sport-nfl", !!sel && sel.value === "nfl");
   } catch (e) {}
 }
 function renderLabVisibility() {
@@ -943,7 +971,7 @@ function labLegOptions() {
 function labPopulateGames(sport) {
   var sel = $("labGame");
   if (!sel || !data) return;
-  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var sec = sportSection(sport);
   var rows = sec.rows || [];
   var seen = {}, games = [];
   rows.forEach(function (r) {
@@ -1253,7 +1281,7 @@ function runLab() {
   nLegs = Math.min(6, Math.max(minN, nLegs));
   var minOdds = Number($("labMinOdds").value);
   if (isNaN(minOdds)) minOdds = 100;
-  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var sec = sportSection(sport);
   var rows = sec.rows || [];
   var pool = labLegs(rows, book);
   var boost = (btype === "profit") ? boostPct : 0;
@@ -1554,7 +1582,7 @@ function render() {
   // Sport section (Dec 2 2026, NHL board): the top level is NBA;
   // the "nhl" key holds the same shape for hockey. NBA is the
   // default view; the tabs below switch the section shown.
-  var sec = activeSport === "nhl" ? (data.nhl || {}) : data;
+  var sec = sportSection(activeSport);
   var rows = sec.rows || [];
   if (sec.thresholdPct !== null && sec.thresholdPct !== undefined && !isNaN(Number(sec.thresholdPct))) {
     // default threshold comes from the snapshot unless the user saved their own
@@ -1578,7 +1606,9 @@ function render() {
     } else {
       note = " (never past 11 PM ET)";
     }
-    cadence.textContent = "Board refreshes every 5 min, 8 AM until the last game tips off" + note;
+    cadence.textContent = activeSport === "nfl"
+      ? "Paper trial — lines tracked and graded, no pushes, no real bets. Board refreshes every 5 min, 8 AM–11 PM ET."
+      : "Board refreshes every 5 min, 8 AM until the last game tips off" + note;
   }
 
   // sport tabs (NBA | NHL): switch the section the board shows.
@@ -1612,6 +1642,8 @@ function render() {
   if (boardTitle) {
     boardTitle.textContent = activeSport === "nhl"
       ? "Tonight\u2019s board \u2014 NHL \u00b7 DraftKings + FanDuel"
+      : activeSport === "nfl"
+      ? "This week\u2019s board \u2014 NFL (paper trial) \u00b7 DraftKings + FanDuel"
       : "Tonight\u2019s board \u2014 NBA \u00b7 DraftKings + FanDuel";
   }
 
