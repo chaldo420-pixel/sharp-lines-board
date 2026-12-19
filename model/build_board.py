@@ -87,6 +87,15 @@ Rules (same model as the Sharp Lines Dashboard):
     last-tip-off gate uses the later of the two sports' last
     tip-offs, so a late west-coast NHL game keeps the refresh
     alive past the NBA cutoff.
+  * Tiers + NHL live (Dec 19 2026, George): NBA rows tier
+    A/B/C ($5/$2/$1) with a before-noon morning gate; the NHL
+    live subset (Shots on Goal, fairProb >= 0.52, >= 2 sharp
+    anchor books, $2) goes live with pushes. Tier/live state
+    is computed once per lineKey per day and carried in
+    board.json (tiersToday / nhl.liveToday) with flag values
+    frozen at first tiering; rows carry tier/stake/tierFlagged
+    (NBA) or live/stake/liveFlagged (NHL). See TIER_STAKES /
+    _apply_tiers / _apply_nhl_live below.
 
 The PropLine key comes ONLY from the PROPLINE_API_KEY
 environment variable (the repo secret in CI). It is never
@@ -276,6 +285,10 @@ def _write_final_clear(now_et):
         "rowCount": 0,
         "thresholdPct": int(ALERT_THRESHOLD_EV),
         "flaggedToday": flagged,
+        # Tier state survives the clear (Dec 19 2026): the
+        # landing banner and the watcher's tier recording read
+        # it after the rows are gone.
+        "tiersToday": _load_today_state(now_et, None, "tiersToday"),
         "rows": [],
     }
     if tip is not None:
@@ -291,6 +304,8 @@ def _write_final_clear(now_et):
             "rowCount": 0,
             "thresholdPct": int(ALERT_THRESHOLD_EV),
             "flaggedToday": nhl_flagged,
+            "liveToday": _load_today_state(now_et, "nhl",
+                                           "liveToday"),
             "rows": [],
         }
         if nhl_tip is not None:
@@ -615,6 +630,240 @@ def _apply_one_side(rows, old_flagged, date_str, upcoming=False):
             item[0]))
         for _i, row in members[1:]:
             row["suppressed"] = True
+
+
+# ------------------------------------------------------------------
+# Tier system (Dec 19 2026, George — ROI/reliability analysis on
+# 3,925 settled lines). NBA live only. A line tiers ONCE, at the
+# first refresh where it meets a tier bar AND the morning gate
+# passes; tier + flag values are frozen in board.json's
+# tiersToday (carried forward like flaggedToday) and stamped on
+# the row (tier, stake, tierFlagged). No tier-upgrade re-pushes;
+# a moved line number is a new lineKey and may tier fresh.
+#
+#   A ($5): fairProb >= 0.60 AND EV >= 8%
+#   B ($2): (60+/EV5 or 55-60/EV8) AND NOT (Points AND fp < 0.60)
+#   C ($1): EV >= 5% AND fp NOT in [0.50, 0.55)
+#           AND NOT (Points AND fp < 0.60)
+#   Precedence A > B > C.
+#
+# Morning gate (ET before 12:00): overnight sharp prices are
+# stale at the 8 AM open (morning 55-60 slice ran -23.1% ROI;
+# morning 60+/EV5-8 -29.8%), so before noon only the A bar
+# tiers (as A) and dog lines (fp < 0.50, EV >= 5%, not
+# Points<60; morning dogs ran +9.9%) tier as C. Everything else
+# waits and tiers at/after noon on its then-current values.
+# Points at 55-60% ran -12.3% ROI (Points 60+ was +14.5%), hence
+# the market exclusion. Effective 2026-12-19.
+TIER_STAKES = {"A": 5, "B": 2, "C": 1}
+TIER_EFFECTIVE_DATE = "2026-12-19"
+
+# NHL live subset (Dec 19 2026, George): Shots on Goal,
+# fairProb >= 0.52, >= 2 sharp books in the anchor (sharp =
+# pricing weight >= 2, props.py SHARP_BOOKS), $2 flat, pushes
+# on. Evidence: 142 paper lines, +17.9% ROI, gap +7.9pt
+# (z=+1.92); Dec 13-17 +14.0%. NO morning gate (morning NHL
+# candidate ran +14.7% ROI — opposite of NBA). Non-live NHL
+# lines stay paper. Effective 2026-12-19.
+NHL_LIVE_STAKE = 2
+NHL_LIVE_EFFECTIVE_DATE = "2026-12-19"
+NHL_LIVE_MARKET = "Shots on Goal"
+NHL_LIVE_FP_FLOOR = 0.52
+NHL_LIVE_MIN_SHARP = 2
+
+
+def _fp_ev(row):
+    try:
+        fp = float(row.get("fairProb"))
+    except (TypeError, ValueError):
+        return None, None
+    try:
+        ev = float(row.get("bestEv"))
+    except (TypeError, ValueError):
+        return None, None
+    return fp, ev
+
+
+def _points_below_60(row, fp):
+    return row.get("market") == "Points" and fp < 0.60
+
+
+def tier_for_row(row, now_et):
+    """NBA tier ("A"/"B"/"C") for a qualifying row, or None.
+
+    Applies the morning gate when now_et is before noon ET.
+    Qualification (EV >= 2%, sharp anchor, not suppressed,
+    dated today) is the caller's job — this only applies the
+    tier bars."""
+    fp, ev = _fp_ev(row)
+    if fp is None or ev is None:
+        return None
+    if now_et.hour < 12:
+        if fp >= 0.60 and ev >= 8.0:
+            return "A"
+        if fp < 0.50 and ev >= 5.0 and not _points_below_60(row, fp):
+            return "C"
+        return None
+    if fp >= 0.60 and ev >= 8.0:
+        return "A"
+    if ((fp >= 0.60 and ev >= 5.0)
+            or (0.55 <= fp < 0.60 and ev >= 8.0)) \
+            and not _points_below_60(row, fp):
+        return "B"
+    if ev >= 5.0 and not (0.50 <= fp < 0.55) \
+            and not _points_below_60(row, fp):
+        return "C"
+    return None
+
+
+def _sharp_count(row):
+    """Sharp books (pricing weight >= 2) in the row's anchor."""
+    return sum(1 for b in (row.get("anchor") or [])
+               if str(b).strip().lower() in SHARP_BOOKS)
+
+
+def nhl_live_for_row(row):
+    """True when an NHL row is in the live subset (Dec 19 2026):
+    Shots on Goal, fairProb >= 0.52, >= 2 sharp anchor books.
+    Qualification (EV >= 2%, sharp anchor, not suppressed,
+    dated today) is the caller's job. No morning gate."""
+    if row.get("market") != NHL_LIVE_MARKET:
+        return False
+    fp, _ev = _fp_ev(row)
+    if fp is None or fp < NHL_LIVE_FP_FLOOR:
+        return False
+    return _sharp_count(row) >= NHL_LIVE_MIN_SHARP
+
+
+def _load_today_state(now_et, section, field):
+    """Carried-forward per-day state dict (tiersToday / liveToday)
+    from the checked-out board.json's section, today-dated keys
+    only. Mirrors _load_flagged_today: a previous-day snapshot
+    means {} (a new day starts empty)."""
+    sec = _section(_read_board(), section)
+    state = sec.get(field)
+    if not isinstance(state, dict):
+        return {}
+    try:
+        snap_at = datetime.fromisoformat(sec["snapshotAt"])
+    except (KeyError, ValueError, TypeError):
+        return {}
+    if snap_at.tzinfo is not None:
+        snap_at = snap_at.astimezone(ET)
+    else:
+        snap_at = snap_at.replace(tzinfo=ET)
+    today = now_et.strftime("%Y-%m-%d")
+    if snap_at.strftime("%Y-%m-%d") != today:
+        return {}
+    return {k: v for k, v in state.items()
+            if isinstance(k, str) and k.startswith(today + "|")
+            and isinstance(v, dict)}
+
+
+def _best_odds(row):
+    book = row.get("bestBook")
+    if book == "DraftKings":
+        return row.get("dk")
+    if book == "FanDuel":
+        return row.get("fd")
+    return None
+
+
+def _best_link(row):
+    book = row.get("bestBook")
+    if book == "DraftKings":
+        return row.get("dkLink")
+    if book == "FanDuel":
+        return row.get("fdLink")
+    return None
+
+
+def _apply_tiers(rows, prev_tiers, date_str, now_et):
+    """Stamp NBA tier fields on rows; return the new tiersToday.
+
+    A lineKey already in prev_tiers keeps its frozen tier and
+    flag values (tier once, no upgrades). A newly qualifying
+    line tiers on this refresh's values when tier_for_row
+    passes (morning gate included). Suppressed and
+    non-qualifying rows never tier. Rows that tiered earlier
+    but no longer qualify keep their tier fields (the tier is
+    the day's record for that lineKey) — stamping reads
+    prev_tiers regardless of current qualification, so the
+    board badge and banner survive an EV fade."""
+    tiers = dict(prev_tiers)
+    if date_str < TIER_EFFECTIVE_DATE:
+        return tiers
+    for row in rows:
+        if row.get("gameDate") != date_str:
+            continue
+        key = line_key(row)
+        rec = tiers.get(key)
+        if rec is None:
+            if row.get("suppressed") or not _qualifies(row, date_str):
+                continue
+            tier = tier_for_row(row, now_et)
+            if tier is None:
+                continue
+            rec = {
+                "tier": tier,
+                "stake": TIER_STAKES[tier],
+                "odds": _best_odds(row),
+                "ev": row.get("bestEv"),
+                "fp": row.get("fairProb"),
+                "book": row.get("bestBook"),
+                "betLink": _best_link(row),
+                "ts": now_et.isoformat(),
+            }
+            tiers[key] = rec
+        row["tier"] = rec["tier"]
+        row["stake"] = rec["stake"]
+        row["tierFlagged"] = {
+            "odds": rec.get("odds"), "ev": rec.get("ev"),
+            "fp": rec.get("fp"), "book": rec.get("book"),
+            "betLink": rec.get("betLink"), "ts": rec.get("ts"),
+        }
+    return tiers
+
+
+def _apply_nhl_live(rows, prev_live, date_str, now_et):
+    """Stamp NHL live fields on rows; return the new liveToday.
+
+    Same once-per-lineKey discipline as NBA tiers: a lineKey
+    already live keeps its frozen flag values. No morning
+    gate. Suppressed and non-qualifying rows never go live;
+    rows that went live earlier keep their live fields even
+    if they later fade below the live bar."""
+    live = dict(prev_live)
+    if date_str < NHL_LIVE_EFFECTIVE_DATE:
+        return live
+    for row in rows:
+        if row.get("gameDate") != date_str:
+            continue
+        key = line_key(row)
+        rec = live.get(key)
+        if rec is None:
+            if row.get("suppressed") or not _qualifies(row, date_str):
+                continue
+            if not nhl_live_for_row(row):
+                continue
+            rec = {
+                "stake": NHL_LIVE_STAKE,
+                "odds": _best_odds(row),
+                "ev": row.get("bestEv"),
+                "fp": row.get("fairProb"),
+                "book": row.get("bestBook"),
+                "betLink": _best_link(row),
+                "ts": now_et.isoformat(),
+            }
+            live[key] = rec
+        row["live"] = True
+        row["stake"] = rec["stake"]
+        row["liveFlagged"] = {
+            "odds": rec.get("odds"), "ev": rec.get("ev"),
+            "fp": rec.get("fp"), "book": rec.get("book"),
+            "betLink": rec.get("betLink"), "ts": rec.get("ts"),
+        }
+    return live
 
 
 def _load_prev_links(now_et, section=None, upcoming=False):
@@ -1015,6 +1264,27 @@ def _build_sport_section(sport, events, raw_game, raw_props, game_dates,
     link_calls, rows_with_link = _attach_bet_links(
         slim_rows, events, counter, date_str, now_et, sport=sport)
 
+    # Tier / live stamping (Dec 19 2026): after links so the
+    # frozen flag record carries the bet link. NBA tiers and
+    # the NHL live subset are computed here, once per lineKey
+    # per day, against the carried-forward board state.
+    tier_counts = {}
+    live_count = 0
+    tiers_today = None
+    live_today = None
+    if sport == "basketball_nba":
+        prev_tiers = _load_today_state(now_et, None, "tiersToday")
+        tiers_today = _apply_tiers(slim_rows, prev_tiers,
+                                   date_str, now_et)
+        for rec in tiers_today.values():
+            t = rec.get("tier")
+            tier_counts[t] = tier_counts.get(t, 0) + 1
+    elif sport == "hockey_nhl":
+        prev_live = _load_today_state(now_et, "nhl", "liveToday")
+        live_today = _apply_nhl_live(slim_rows, prev_live,
+                                     date_str, now_et)
+        live_count = len(live_today)
+
     out = {
         "generatedAt": generated_at,
         "snapshotLabel": label,
@@ -1024,6 +1294,10 @@ def _build_sport_section(sport, events, raw_game, raw_props, game_dates,
         "flaggedToday": new_flagged,
         "rows": slim_rows,
     }
+    if tiers_today is not None:
+        out["tiersToday"] = tiers_today
+    if live_today is not None:
+        out["liveToday"] = live_today
     if last_tipoff is not None:
         out["lastTipoff"] = last_tipoff.isoformat()
     if upcoming:
@@ -1052,6 +1326,8 @@ def _build_sport_section(sport, events, raw_game, raw_props, game_dates,
         "flagged_today": len(new_flagged),
         "link_calls": link_calls,
         "rows_with_link": rows_with_link,
+        "tiers": tier_counts,
+        "live": live_count,
     }
     return out, stats
 
@@ -1242,7 +1518,9 @@ def build(now_et):
                 "suppressed": 0,
                 "flagged_today": len(
                     section.get("flaggedToday") or []),
-                "link_calls": 0, "rows_with_link": 0}
+                "link_calls": 0, "rows_with_link": 0,
+                "tiers": {}, "live": len(
+                    section.get("liveToday") or {})}
 
     if nhl_fetch_ok:
         try:
@@ -1282,6 +1560,7 @@ def build(now_et):
         "rowCount": nba_section["rowCount"],
         "thresholdPct": int(ALERT_THRESHOLD_EV),
         "flaggedToday": nba_section["flaggedToday"],
+        "tiersToday": nba_section.get("tiersToday") or {},
         "rows": nba_section["rows"],
         "nhl": nhl_section,
         "nfl": nfl_section,
@@ -1301,7 +1580,8 @@ def build(now_et):
           f"suppressed={nba_stats['suppressed']} "
           f"flagged_today={nba_stats['flagged_today']} "
           f"link_calls={nba_stats['link_calls']} "
-          f"rows_with_link={nba_stats['rows_with_link']} | "
+          f"rows_with_link={nba_stats['rows_with_link']} "
+          f"tiers={nba_stats['tiers']} | "
           f"NHL events={nhl_stats['events']} "
           f"game_rows={nhl_stats['game_rows']} "
           f"prop_rows={nhl_stats['prop_rows']} "
@@ -1310,7 +1590,8 @@ def build(now_et):
           f"suppressed={nhl_stats['suppressed']} "
           f"flagged_today={nhl_stats['flagged_today']} "
           f"link_calls={nhl_stats['link_calls']} "
-          f"rows_with_link={nhl_stats['rows_with_link']} | "
+          f"rows_with_link={nhl_stats['rows_with_link']} "
+          f"live={nhl_stats['live']} | "
           f"NFL events={nfl_stats['events']} "
           f"game_rows={nfl_stats['game_rows']} "
           f"prop_rows={nfl_stats['prop_rows']} "

@@ -601,6 +601,451 @@ class TestSliceRule(unittest.TestCase):
         self.assertFalse(in_slice({"fairProb": 0.70, "bestEv": None}))
 
 
+class TestTierRule(unittest.TestCase):
+    """Tier system (Dec 19 2026, George): A $5 (60+/EV8),
+    B $2 (60+/EV5 or 55-60/EV8), C $1 (EV>=5 outside the
+    50-55% band); Points needs 60%+ for B/C; before noon ET
+    only the A bar and dog lines tier (morning gate)."""
+
+    def _at(self, hour):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        return datetime(2026, 12, 19, hour, 0,
+                        tzinfo=ZoneInfo("America/New_York"))
+
+    def _tier(self, fp, ev, hour=13, market="Rebounds"):
+        import build_board as bb
+        return bb.tier_for_row(
+            {"fairProb": fp, "bestEv": ev, "market": market},
+            self._at(hour))
+
+    def test_tier_a_bar(self):
+        self.assertEqual(self._tier(0.60, 8.0), "A")
+        self.assertEqual(self._tier(0.72, 12.0), "A")
+        self.assertEqual(self._tier(0.60, 7.9), "B")  # A needs EV8
+
+    def test_tier_b_bars(self):
+        self.assertEqual(self._tier(0.60, 5.0), "B")
+        self.assertEqual(self._tier(0.65, 4.9), None)
+        self.assertEqual(self._tier(0.55, 8.0), "B")
+        self.assertEqual(self._tier(0.599, 8.0), "B")
+        # 55-60 at EV 5-8 misses B (needs EV8) but meets C
+        # (EV>=5, fp outside the 50-55 band).
+        self.assertEqual(self._tier(0.57, 6.0), "C")
+
+    def test_tier_c_bar_and_band_exclusion(self):
+        self.assertEqual(self._tier(0.45, 5.0), "C")   # dog
+        self.assertEqual(self._tier(0.499, 9.0), "C")
+        self.assertEqual(self._tier(0.50, 9.0), None)  # 50-55 band
+        self.assertEqual(self._tier(0.54, 9.0), None)
+        self.assertEqual(self._tier(0.549, 20.0), None)
+        self.assertEqual(self._tier(0.45, 4.9), None)  # EV floor
+
+    def test_points_below_60_never_tiers(self):
+        self.assertEqual(self._tier(0.57, 9.0, market="Points"), None)
+        self.assertEqual(self._tier(0.45, 9.0, market="Points"), None)
+        self.assertEqual(self._tier(0.62, 9.0, market="Points"), "A")
+        self.assertEqual(self._tier(0.62, 5.5, market="Points"), "B")
+
+    def test_precedence_a_over_b_over_c(self):
+        self.assertEqual(self._tier(0.70, 20.0), "A")
+        self.assertEqual(self._tier(0.58, 20.0), "B")
+
+    def test_morning_gate(self):
+        # Before noon: only the A bar and dogs tier.
+        self.assertEqual(self._tier(0.62, 9.0, hour=9), "A")
+        self.assertEqual(self._tier(0.45, 6.0, hour=9), "C")
+        self.assertEqual(self._tier(0.62, 6.0, hour=9), None)
+        self.assertEqual(self._tier(0.57, 9.0, hour=9), None)
+        self.assertEqual(self._tier(0.52, 9.0, hour=9), None)
+        # Morning Points dog is still excluded (Points<60).
+        self.assertEqual(
+            self._tier(0.45, 6.0, hour=9, market="Points"), None)
+        # At noon the gate lifts.
+        self.assertEqual(self._tier(0.62, 6.0, hour=12), "B")
+        self.assertEqual(self._tier(0.57, 9.0, hour=12), "B")
+
+
+class TestApplyTiers(unittest.TestCase):
+    """_apply_tiers: tier once per lineKey, frozen values, no
+    upgrades; a moved number re-tiers; suppressed rows never
+    tier; pre-Dec 19 dates never tier."""
+
+    def _row(self, line=10.5, fp=0.62, ev=9.0, suppressed=False,
+             market="Rebounds", dk=-110):
+        return {"gameDate": "2026-12-19", "game": "Team A @ Team B",
+                "kind": "prop", "player": "P", "market": market,
+                "side": "Over", "line": line, "dk": dk, "fd": None,
+                "bestBook": "DraftKings", "bestEv": ev,
+                "fairProb": fp,
+                "anchor": ["Novig", "ProphetX"],
+                "suppressed": suppressed,
+                "dkLink": "https://sportsbook.draftkings.com/x",
+                "fdLink": None}
+
+    def _at(self, hour, minute=0):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        return datetime(2026, 12, 19, hour, minute,
+                        tzinfo=ZoneInfo("America/New_York"))
+
+    def test_tier_once_no_upgrade(self):
+        import build_board as bb
+        r1 = self._row(fp=0.62, ev=6.0)  # B at 1 PM
+        tiers = bb._apply_tiers([r1], {}, "2026-12-19",
+                                self._at(13))
+        self.assertEqual(r1["tier"], "B")
+        self.assertEqual(r1["stake"], 2)
+        # EV rises to A territory: tier stays B, values frozen.
+        r2 = self._row(fp=0.65, ev=12.0)
+        tiers2 = bb._apply_tiers([r2], tiers, "2026-12-19",
+                                 self._at(14))
+        self.assertEqual(r2["tier"], "B")
+        self.assertEqual(r2["tierFlagged"]["ev"], 6.0)
+        self.assertEqual(len(tiers2), 1)
+
+    def test_morning_held_line_tiers_at_noon(self):
+        import build_board as bb
+        r1 = self._row(fp=0.62, ev=6.0)
+        tiers = bb._apply_tiers([r1], {}, "2026-12-19",
+                                self._at(9))
+        self.assertNotIn("tier", r1)  # held by the morning gate
+        self.assertEqual(tiers, {})
+        r2 = self._row(fp=0.62, ev=6.5)
+        tiers = bb._apply_tiers([r2], tiers, "2026-12-19",
+                                self._at(12, 5))
+        self.assertEqual(r2["tier"], "B")
+        self.assertEqual(r2["tierFlagged"]["ev"], 6.5)
+
+    def test_moved_number_retiers_fresh(self):
+        import build_board as bb
+        r1 = self._row(line=10.5)
+        tiers = bb._apply_tiers([r1], {}, "2026-12-19",
+                                self._at(13))
+        r2 = self._row(line=11.5)  # number moved: new lineKey
+        tiers = bb._apply_tiers([r2], tiers, "2026-12-19",
+                                self._at(15))
+        self.assertEqual(r2["tier"], "A")
+        self.assertEqual(len(tiers), 2)
+
+    def test_suppressed_and_unqualified_never_tier(self):
+        import build_board as bb
+        r1 = self._row(suppressed=True)
+        tiers = bb._apply_tiers([r1], {}, "2026-12-19",
+                                self._at(13))
+        self.assertNotIn("tier", r1)
+        self.assertEqual(tiers, {})
+        r2 = self._row(ev=1.5)  # below the +2% recording bar
+        tiers = bb._apply_tiers([r2], {}, "2026-12-19",
+                                self._at(13))
+        self.assertNotIn("tier", r2)
+
+    def test_tiered_row_keeps_badge_after_fade(self):
+        import build_board as bb
+        r1 = self._row(fp=0.62, ev=9.0)
+        tiers = bb._apply_tiers([r1], {}, "2026-12-19",
+                                self._at(13))
+        r2 = self._row(fp=0.55, ev=1.0)  # faded below every bar
+        bb._apply_tiers([r2], tiers, "2026-12-19", self._at(16))
+        self.assertEqual(r2["tier"], "A")  # frozen tier stands
+
+    def test_pre_effective_date_never_tiers(self):
+        import build_board as bb
+        r = self._row()
+        r["gameDate"] = "2026-12-18"
+        tiers = bb._apply_tiers([r], {}, "2026-12-18",
+                                self._at(13))
+        self.assertNotIn("tier", r)
+        self.assertEqual(tiers, {})
+
+
+class TestNhlLiveRule(unittest.TestCase):
+    """NHL live subset (Dec 19 2026): Shots on Goal,
+    fairProb >= 0.52, >= 2 sharp anchor books (weight >= 2),
+    $2 flat, no morning gate."""
+
+    def _row(self, fp=0.55, market="Shots on Goal",
+             anchor=("Novig", "Circa"), line=2.5):
+        return {"gameDate": "2026-12-19",
+                "game": "Team A @ Team B", "kind": "prop",
+                "player": "S", "market": market, "side": "Over",
+                "line": line, "dk": -120, "fd": None,
+                "bestBook": "DraftKings", "bestEv": 4.0,
+                "fairProb": fp, "anchor": list(anchor),
+                "suppressed": False, "dkLink": None,
+                "fdLink": None}
+
+    def test_fp_boundary(self):
+        import build_board as bb
+        self.assertTrue(bb.nhl_live_for_row(self._row(fp=0.52)))
+        self.assertFalse(bb.nhl_live_for_row(self._row(fp=0.519)))
+
+    def test_sharp_count_boundary(self):
+        import build_board as bb
+        self.assertTrue(bb.nhl_live_for_row(
+            self._row(anchor=("Novig", "BetMGM", "Kalshi"))))
+        self.assertFalse(bb.nhl_live_for_row(
+            self._row(anchor=("Novig", "BetMGM", "Caesars"))))
+        self.assertFalse(bb.nhl_live_for_row(
+            self._row(anchor=("BetMGM", "Caesars"))))
+
+    def test_non_sog_market_excluded(self):
+        import build_board as bb
+        self.assertFalse(bb.nhl_live_for_row(
+            self._row(market="Points", fp=0.70)))
+        self.assertFalse(bb.nhl_live_for_row(
+            self._row(market="Assists", fp=0.70)))
+
+    def test_morning_line_goes_live_immediately(self):
+        import build_board as bb
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        morning = datetime(2026, 12, 19, 9, 0,
+                           tzinfo=ZoneInfo("America/New_York"))
+        r = self._row()
+        live = bb._apply_nhl_live([r], {}, "2026-12-19", morning)
+        self.assertTrue(r["live"])
+        self.assertEqual(r["stake"], 2)
+        self.assertEqual(len(live), 1)
+
+    def test_live_once_and_pre_effective(self):
+        import build_board as bb
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        at = datetime(2026, 12, 19, 13, 0,
+                      tzinfo=ZoneInfo("America/New_York"))
+        r1 = self._row(fp=0.55)
+        live = bb._apply_nhl_live([r1], {}, "2026-12-19", at)
+        r2 = self._row(fp=0.60)  # values move; frozen flag stands
+        live = bb._apply_nhl_live([r2], live, "2026-12-19", at)
+        self.assertEqual(r2["liveFlagged"]["fp"], 0.55)
+        r3 = self._row()
+        r3["gameDate"] = "2026-12-18"
+        live3 = bb._apply_nhl_live([r3], {}, "2026-12-18", at)
+        self.assertNotIn("live", r3)
+        self.assertEqual(live3, {})
+
+
+class TestTierPushes(unittest.TestCase):
+    """compute_tier_alerts: one push per newly tiered lineKey,
+    title/body/URL format, per-lineKey dedupe."""
+
+    def _row(self, line=10.5, tier="A", stake=5, ev=9.2, fp=0.64,
+             odds=-115):
+        r = {"gameDate": "2026-12-19", "game": "Team A @ Team B",
+             "kind": "prop", "player": "P", "market": "Rebounds",
+             "side": "Over", "line": line, "dk": odds, "fd": None,
+             "bestBook": "DraftKings", "bestEv": ev,
+             "fairProb": fp, "anchor": ["Novig", "ProphetX"],
+             "suppressed": False, "flip": False, "flipSide": None,
+             "dkLink": "https://sportsbook.draftkings.com/x",
+             "fdLink": None}
+        return r
+
+    def _board(self, rows, tiers):
+        return {"snapshotAt": "2026-12-19T17:45:16-05:00",
+                "rows": rows, "flaggedToday": [],
+                "tiersToday": tiers}
+
+    def _rec(self, tier="A", stake=5, ev=9.2, fp=0.64, odds=-115):
+        return {"tier": tier, "stake": stake, "odds": odds,
+                "ev": ev, "fp": fp, "book": "DraftKings",
+                "betLink": "https://sportsbook.draftkings.com/x",
+                "ts": "2026-12-19T17:45:00-05:00"}
+
+    def test_newly_tiered_pushes_once(self):
+        import send_push_alerts as spa
+        r = self._row()
+        k = spa.line_key(r)
+        prev = self._board([], {})
+        new = self._board([r], {k: self._rec()})
+        pushes, records, keys, stats = spa.compute_tier_alerts(
+            prev, new, "2026-12-19")
+        self.assertEqual(len(pushes), 1)
+        self.assertEqual(keys, [k])
+        self.assertEqual(stats["byTier"], {"A": 1, "B": 0, "C": 0})
+        p = pushes[0]
+        self.assertEqual(p["title"], "A \u00b7 $5")
+        self.assertEqual(
+            p["body"],
+            "P Rebounds Over 10.5 @ -115 (DraftKings) \u00b7 64% "
+            "\u00b7 +9.2% EV")
+        self.assertIn("?push=", p["url"])
+        import urllib.parse
+        self.assertIn(urllib.parse.quote(k, safe=""), p["url"])
+        self.assertEqual(records[0]["tier"], "A")
+        self.assertEqual(records[0]["stake"], 5)
+        self.assertEqual(records[0]["lineKey"], k)
+
+    def test_already_tiered_never_repushes(self):
+        import send_push_alerts as spa
+        r = self._row()
+        k = spa.line_key(r)
+        prev = self._board([r], {k: self._rec()})
+        new = self._board([r], {k: self._rec()})
+        pushes, _records, keys, _stats = spa.compute_tier_alerts(
+            prev, new, "2026-12-19")
+        self.assertEqual(pushes, [])
+        self.assertEqual(keys, [])
+
+    def test_moved_number_pushes_fresh(self):
+        import send_push_alerts as spa
+        r_old = self._row(line=10.5)
+        r_new = self._row(line=11.5)
+        k_old = spa.line_key(r_old)
+        k_new = spa.line_key(r_new)
+        prev = self._board([r_old], {k_old: self._rec()})
+        new = self._board([r_new], {k_old: self._rec(),
+                                    k_new: self._rec()})
+        pushes, _records, keys, _stats = spa.compute_tier_alerts(
+            prev, new, "2026-12-19")
+        self.assertEqual(keys, [k_new])
+        self.assertEqual(len(pushes), 1)
+
+    def test_tier_titles(self):
+        import send_push_alerts as spa
+        for tier, stake in (("A", 5), ("B", 2), ("C", 1)):
+            r = self._row()
+            k = spa.line_key(r)
+            prev = self._board([], {})
+            new = self._board([r], {k: self._rec(tier=tier,
+                                                 stake=stake)})
+            pushes, _r, _k, _s = spa.compute_tier_alerts(
+                prev, new, "2026-12-19")
+            self.assertEqual(pushes[0]["title"],
+                             f"{tier} \u00b7 ${stake}")
+
+
+class TestWatcherTierRecording(unittest.TestCase):
+    """watcher_run tier recording + CLV trajectory helpers."""
+
+    def _board(self, rows=None, tiers=None):
+        return {"generatedAt": "2026-12-19T18:00:00Z",
+                "rows": rows or [], "tiersToday": tiers or {}}
+
+    def _row(self, dk=-110, ev=9.0, fp=0.62):
+        return {"gameDate": "2026-12-19", "game": "Team A @ Team B",
+                "kind": "prop", "player": "P", "market": "Rebounds",
+                "side": "Over", "line": 10.5, "dk": dk, "fd": -105,
+                "bestBook": "DraftKings", "bestEv": ev,
+                "fairProb": fp, "anchor": ["Novig", "ProphetX"],
+                "suppressed": False}
+
+    def test_record_tiers_from_state_and_rows(self):
+        import watcher_run as wr
+        r = self._row()
+        k = wr.line_key(r)
+        tiers = {}
+        n = wr.record_tiers(self._board(tiers={k: {
+            "tier": "A", "stake": 5, "odds": -110, "ev": 9.0,
+            "fp": 0.62, "book": "DraftKings",
+            "ts": "2026-12-19T13:00:00-05:00"}}), tiers)
+        self.assertEqual(n, 1)
+        self.assertEqual(tiers[k]["tier"], "A")
+        self.assertEqual(tiers[k]["tierOdds"], -110)
+        # First-write-wins: a second board does not overwrite.
+        n = wr.record_tiers(self._board(tiers={k: {
+            "tier": "B", "stake": 2, "odds": -120, "ev": 6.0,
+            "fp": 0.61, "book": "DraftKings", "ts": "x"}}), tiers)
+        self.assertEqual(n, 0)
+        self.assertEqual(tiers[k]["tier"], "A")
+
+    def test_trajectory_appends_on_change_only(self):
+        import watcher_run as wr
+        traj = {}
+        n = wr.append_trajectory(self._board(rows=[self._row()]),
+                                 "2026-12-19", traj)
+        self.assertEqual(n, 1)
+        # Same values again: no append.
+        n = wr.append_trajectory(self._board(rows=[self._row()]),
+                                 "2026-12-19", traj)
+        self.assertEqual(n, 0)
+        # Odds move: append.
+        n = wr.append_trajectory(
+            self._board(rows=[self._row(dk=-125, ev=6.0)]),
+            "2026-12-19", traj)
+        self.assertEqual(n, 1)
+        k = wr.line_key(self._row())
+        self.assertEqual(len(traj[k]), 2)
+        self.assertEqual(traj[k][-1]["dk"], -125)
+
+    def test_trajectory_prunes_to_two_days(self):
+        import watcher_run as wr
+        import tempfile
+        traj = {
+            "2026-12-17|G|P|Rebounds|Over|10.5": [{"ts": "x"}],
+            "2026-12-18|G|P|Rebounds|Over|10.5": [{"ts": "y"}],
+            "2026-12-19|G|P|Rebounds|Over|10.5": [{"ts": "z"}],
+        }
+        with tempfile.TemporaryDirectory() as d:
+            out = wr.prune_trajectory(traj, "2026-12-19",
+                                      archive_dir=d)
+            self.assertEqual(len(out), 2)
+            import json as _json
+            archived = _json.load(open(
+                os.path.join(d, "2026-12-17.json")))
+            self.assertIn("2026-12-17|G|P|Rebounds|Over|10.5",
+                          archived)
+
+
+class TestTierGrading(unittest.TestCase):
+    """results_tracker tier_stats + CLV math (Dec 19 2026)."""
+
+    def _rec(self, key, tier, stake, odds, fp, status,
+             book="DraftKings"):
+        return {"lineKey": key, "gameDate": "2026-12-19",
+                "tier": tier, "stake": stake, "tierOdds": odds,
+                "tierFp": fp, "tierBook": book, "status": status}
+
+    def test_tier_stats_math(self):
+        import results_tracker as rt
+        recs = {
+            "k1": self._rec("k1", "A", 5, -110, 0.64, "won"),
+            "k2": self._rec("k2", "A", 5, -110, 0.62, "lost"),
+            "k3": self._rec("k3", "C", 1, 150, 0.45, "won"),
+            "k4": {"lineKey": "k4", "gameDate": "2026-12-19",
+                   "status": "won"},  # untiered: ignored
+        }
+        tiers, clv = rt.tier_stats(recs)
+        self.assertEqual(tiers["A"]["wins"], 1)
+        self.assertEqual(tiers["A"]["losses"], 1)
+        # A: +5*100/110 - 5 = -0.4545 -> -0.45
+        self.assertAlmostEqual(tiers["A"]["pnl_dollars"], -0.45,
+                               places=2)
+        self.assertAlmostEqual(tiers["A"]["staked_dollars"], 10.0)
+        # C: +1.5 on $1
+        self.assertAlmostEqual(tiers["C"]["pnl_dollars"], 1.5)
+        self.assertAlmostEqual(tiers["C"]["roi"], 1.5)
+        self.assertEqual(tiers["ALL"]["lines"], 3)
+        self.assertIsNotNone(clv)
+
+    def test_clv_math_and_coverage(self):
+        import results_tracker as rt
+        recs = {
+            "k1": self._rec("k1", "B", 2, -110, 0.60, "won"),
+            "k2": self._rec("k2", "B", 2, -110, 0.60, "lost"),
+        }
+        # k1 closed -130 at DK (beat the close); k2 has no
+        # trajectory (coverage 1/2).
+        rt._traj_cache["2026-12-19"] = {
+            "k1": [{"ts": "t1", "dk": -110, "fd": -105,
+                    "bestOdds": -110, "bestBook": "DraftKings",
+                    "ev": 6.0, "fp": 0.60},
+                   {"ts": "t2", "dk": -130, "fd": -120,
+                    "bestOdds": -130, "bestBook": "DraftKings",
+                    "ev": 3.0, "fp": 0.60}],
+        }
+        try:
+            _tiers, clv = rt.tier_stats(recs)
+        finally:
+            rt._traj_cache.pop("2026-12-19", None)
+        # CLV = dec(-110)/dec(-130) - 1 = 1.9091/1.7692 - 1
+        self.assertAlmostEqual(clv["B"]["mean_clv"],
+                               1.9090909 / 1.7692307 - 1, places=4)
+        self.assertEqual(clv["B"]["with_closing"], 1)
+        self.assertAlmostEqual(clv["B"]["coverage"], 0.5)
+
+
 class TestPoller(unittest.TestCase):
     def test_window_8am_to_11pm_et_only(self):
         from poll import in_window
@@ -1776,15 +2221,48 @@ class TestNhlPushGate(unittest.TestCase):
         self.assertEqual(alerts, [])
         self.assertEqual(stats["totalAlerts"], 0)
 
-    def test_prepare_gate_off_writes_no_nhl_push_state(self):
+    def _live_board(self, nhl_live_keys, nhl_rows=None):
+        # Dec 19 2026 board carrying nhl.liveToday (build_board
+        # stamps it); rows carry the live fields too.
+        rows = []
+        live = {}
+        for r in (nhl_rows or []):
+            k = self._key(r)
+            r = dict(r)
+            r["gameDate"] = "2026-12-19"
+            k = self._key(r)
+            if k in nhl_live_keys:
+                rec = {"stake": 2, "odds": r["dk"], "ev": r["bestEv"],
+                       "fp": r["fairProb"], "book": "DraftKings",
+                       "betLink": None,
+                       "ts": "2026-12-19T17:45:00-05:00"}
+                live[k] = rec
+                r["live"] = True
+                r["stake"] = 2
+                r["liveFlagged"] = dict(rec)
+            rows.append(r)
+        b = {"snapshotAt": "2026-12-19T17:45:16-05:00",
+             "rows": [], "flaggedToday": [], "tiersToday": {}}
+        b["nhl"] = {"snapshotAt": "2026-12-19T17:45:16-05:00",
+                    "rows": rows,
+                    "flaggedToday": [self._key(r) for r in rows],
+                    "liveToday": live}
+        return b
+
+    def test_prepare_nhl_live_pushes_only_live_lines(self):
+        # NHL live (Dec 19 2026): prepare pushes newly live
+        # lineKeys only; a non-live NHL line never pushes.
         import send_push_alerts as spa
         import json as _json
         import tempfile
-        r = self._row(best_ev=6.0, fair=0.60)
-        k = self._key(r)
-        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
-        new = self._board([], [], nhl_rows=[r], nhl_flagged=[k])
-        self.assertFalse(spa.NHL_PUSH_ENABLED)
+        live_r = self._row(best_ev=6.0, fair=0.60)
+        paper_r = self._row(player="Other Skater", best_ev=6.0,
+                            fair=0.60)
+        live_r["gameDate"] = "2026-12-19"
+        lk = self._key(live_r)
+        prev = self._live_board(set(), nhl_rows=[])
+        new = self._live_board({lk}, nhl_rows=[live_r, paper_r])
+        self.assertTrue(spa.NHL_PUSH_ENABLED)
         with tempfile.NamedTemporaryFile("w", suffix=".json",
                                         delete=False) as f:
             _json.dump(prev, f)
@@ -1801,25 +2279,33 @@ class TestNhlPushGate(unittest.TestCase):
             self.assertEqual(rc, 0)
             with open(payload_path, encoding="utf-8") as f:
                 payload = _json.load(f)
-            self.assertEqual(payload["nhl_alerts"], [])
-            self.assertIsNone(payload["nhl_batch_id"])
+            self.assertEqual(len(payload["nhl_live_pushes"]), 1)
+            p = payload["nhl_live_pushes"][0]
+            self.assertEqual(p["title"], "NHL \u00b7 $2")
+            self.assertEqual(p["lineKey"], lk)
+            self.assertIn("sport=nhl", p["url"])
+            self.assertTrue(payload["nhl_batch_id"].endswith("-nhl"))
             with open(new_path, encoding="utf-8") as f:
                 written = _json.load(f)
-            self.assertNotIn("pushedToday", written["nhl"])
-            self.assertNotIn("recentPushes", written["nhl"])
+            self.assertIn(lk, written["nhl"]["pushedToday"])
+            self.assertEqual(len(written["nhl"]["recentPushes"]), 1)
+            rec = written["nhl"]["recentPushes"][0]["alerts"][0]
+            self.assertEqual(rec["tier"], "NHL")
+            self.assertEqual(rec["stake"], 2)
         finally:
             os.unlink(prev_path)
             os.unlink(new_path)
             os.unlink(payload_path)
 
-    def test_prepare_gate_on_writes_nhl_push_state(self):
+    def test_prepare_nhl_gate_off_writes_no_nhl_push_state(self):
         import send_push_alerts as spa
         import json as _json
         import tempfile
-        r = self._row(best_ev=6.0, fair=0.60)
-        k = self._key(r)
-        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
-        new = self._board([], [], nhl_rows=[r], nhl_flagged=[k])
+        live_r = self._row(best_ev=6.0, fair=0.60)
+        live_r["gameDate"] = "2026-12-19"
+        lk = self._key(live_r)
+        prev = self._live_board(set(), nhl_rows=[])
+        new = self._live_board({lk}, nhl_rows=[live_r])
         with tempfile.NamedTemporaryFile("w", suffix=".json",
                                         delete=False) as f:
             _json.dump(prev, f)
@@ -1832,20 +2318,20 @@ class TestNhlPushGate(unittest.TestCase):
                                         delete=False) as f:
             payload_path = f.name
         try:
-            spa.NHL_PUSH_ENABLED = True
+            spa.NHL_PUSH_ENABLED = False
             try:
                 rc = spa.prepare(prev_path, new_path, payload_path)
             finally:
-                spa.NHL_PUSH_ENABLED = False
+                spa.NHL_PUSH_ENABLED = True
             self.assertEqual(rc, 0)
             with open(payload_path, encoding="utf-8") as f:
                 payload = _json.load(f)
-            self.assertEqual(len(payload["nhl_alerts"]), 1)
-            self.assertTrue(payload["nhl_batch_id"].endswith("-nhl"))
+            self.assertEqual(payload["nhl_live_pushes"], [])
+            self.assertIsNone(payload["nhl_batch_id"])
             with open(new_path, encoding="utf-8") as f:
                 written = _json.load(f)
-            self.assertIn(k, written["nhl"]["pushedToday"])
-            self.assertEqual(len(written["nhl"]["recentPushes"]), 1)
+            self.assertNotIn("pushedToday", written["nhl"])
+            self.assertNotIn("recentPushes", written["nhl"])
         finally:
             os.unlink(prev_path)
             os.unlink(new_path)
@@ -1858,14 +2344,34 @@ class TestNhlPushGate(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
         nba_r = self._row(game="Team A @ Team B", player="P",
-                          market="Points", side="Under", line=10.5,
-                          dk=-110, best_ev=6.0, fair=0.60)
-        nhl_r = self._row(best_ev=6.0, fair=0.60)
+                          market="Rebounds", side="Under", line=10.5,
+                          dk=-110, best_ev=9.0, fair=0.62)
+        nba_r["gameDate"] = "2026-12-19"
         nk = self._key(nba_r)
+        nba_r["tier"] = "A"
+        nba_r["stake"] = 5
+        nba_r["tierFlagged"] = {"odds": -110, "ev": 9.0, "fp": 0.62,
+                                "book": "DraftKings",
+                                "betLink": None,
+                                "ts": "2026-12-19T13:00:00-05:00"}
+        nhl_r = self._row(best_ev=6.0, fair=0.60)
+        nhl_r["gameDate"] = "2026-12-19"
         hk = self._key(nhl_r)
-        prev = self._board([], [], nhl_rows=[], nhl_flagged=[])
-        new = self._board([nba_r], [nk], nhl_rows=[nhl_r],
-                          nhl_flagged=[hk])
+        prev = {"snapshotAt": "2026-12-19T17:40:16-05:00",
+                "rows": [], "flaggedToday": [], "tiersToday": {},
+                "nhl": {"snapshotAt": "2026-12-19T17:40:16-05:00",
+                        "rows": [], "flaggedToday": [],
+                        "liveToday": {}}}
+        new = {"snapshotAt": "2026-12-19T17:45:16-05:00",
+               "rows": [nba_r], "flaggedToday": [nk],
+               "tiersToday": {nk: {"tier": "A", "stake": 5,
+                                   "odds": -110, "ev": 9.0,
+                                   "fp": 0.62,
+                                   "book": "DraftKings",
+                                   "betLink": None,
+                                   "ts": "2026-12-19T13:00:00-05:00"}},
+               "nhl": self._live_board({hk},
+                                       nhl_rows=[nhl_r])["nhl"]}
         with tempfile.NamedTemporaryFile("w", suffix=".json",
                                         delete=False) as f:
             _json.dump(prev, f)
@@ -1884,15 +2390,18 @@ class TestNhlPushGate(unittest.TestCase):
             out = _json.loads(buf.getvalue())
             # Flag flipped ON Dec 3 2026 (George confirmed his NBA
             # toggle): dry run now reports the filter as enabled and
-            # the NBA audience carries the tag filter.
+            # the NBA audience carries the tag filter. NHL pushes
+            # went live Dec 19 2026 (live subset only).
             self.assertTrue(out["sport_filter_enabled"])
-            self.assertFalse(out["nhl_push_enabled"])
-            self.assertEqual(out["nba"]["alert_count"], 1)
+            self.assertTrue(out["nhl_push_enabled"])
+            self.assertEqual(out["nba"]["push_count"], 1)
+            self.assertEqual(out["nba"]["pushes"][0]["title"],
+                             "A \u00b7 $5")
             self.assertTrue(out["nba"]["would_send"])
             self.assertEqual(out["nba"]["filters"],
                              spa.sport_filters("nba"))
-            self.assertEqual(out["nhl"]["alert_count"], 1)
-            self.assertFalse(out["nhl"]["would_send"])  # gate off
+            self.assertEqual(out["nhl"]["push_count"], 1)
+            self.assertTrue(out["nhl"]["would_send"])
             # The filter the flag WOULD apply is the default-none one.
             self.assertFalse(_tag_matches(
                 out["nba"]["filters_if_enabled"], {}))
