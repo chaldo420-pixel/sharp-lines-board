@@ -870,10 +870,11 @@ class TestTierPushes(unittest.TestCase):
             p["body"],
             "P Rebounds Over 10.5 @ -115 (DraftKings) \u00b7 64% "
             "\u00b7 +9.2% EV")
-        # Direct-to-slip (George, Dec 19 2026): the push URL is
-        # the tier-flag bet link when the line has one.
-        self.assertEqual(p["url"],
-                         "https://sportsbook.draftkings.com/x")
+        # Push URL is the landing banner (its Load-slip button
+        # is the user-tapped link iOS hands to the book app).
+        import urllib.parse
+        self.assertIn("?push=", p["url"])
+        self.assertIn(urllib.parse.quote(k, safe=""), p["url"])
         self.assertEqual(records[0]["tier"], "A")
         self.assertEqual(records[0]["stake"], 5)
         self.assertEqual(records[0]["lineKey"], k)

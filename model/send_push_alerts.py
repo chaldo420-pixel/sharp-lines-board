@@ -412,10 +412,12 @@ def compute_tier_alerts(prev, new, today):
         note = flip_note(r, old_flagged)
         if note:
             body += f"\n{note}"
-        # George (Dec 19 2026): push tap goes straight to the book
-        # slip via the tier-flag bet link; banner URL is the
-        # fallback when the line has no link.
-        url = rec.get("betLink") or (BOARD_URL + "?push="
+        # Push tap opens the landing banner; its Load-slip button
+        # is a user-tapped link, which is what makes iOS hand off
+        # to the book app (a notification-opened URL stays in the
+        # browser — George's Dec 19 2026 test). Direct bet-link
+        # URLs from notifications opened Safari, not the app.
+        url = (BOARD_URL + "?push="
                + urllib.parse.quote(k, safe=""))
         record = alert_record(r, note=note, tier=tier,
                               stake=stake, sport="nba")
@@ -460,7 +462,7 @@ def compute_nhl_live_alerts(prev_nhl, new_nhl, today):
         note = flip_note(r, old_flagged)
         if note:
             body += f"\n{note}"
-        url = rec.get("betLink") or (BOARD_URL + "?push="
+        url = (BOARD_URL + "?push="
                + urllib.parse.quote(k, safe="") + "&sport=nhl")
         record = alert_record(r, note=note, tier="NHL",
                               stake=stake, sport="nhl")
