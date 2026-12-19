@@ -188,6 +188,29 @@
   .ev-badge.warn { color: var(--warn); }
   .ev-caption { font-size: 12px; color: var(--dim); margin-top: 4px; }
 
+  /* Tier badges (Dec 19 2026): A/B/C + stake, and the NHL live
+     badge. Sits above the EV badge in the ev-wrap. */
+  .tier-badge { display: inline-block; font-family: "Archivo", system-ui, sans-serif; font-weight: 800; font-size: 13px; line-height: 1; padding: 5px 8px; border-radius: 999px; margin-bottom: 5px; border: 1px solid var(--border); color: var(--text); background: var(--bg); }
+  .tier-badge.tier-a { background: var(--accent); color: #0b120e; border-color: var(--accent); }
+  .tier-badge.tier-b { border-color: var(--accent); color: var(--accent); }
+  .tier-badge.tier-c { color: var(--dim); }
+  .tier-badge.tier-nhl { border-color: var(--accent); color: var(--accent); }
+  .row .tier-badge { font-size: 12px; }
+
+  /* Push landing banner (Dec 19 2026): tier + stake, flagged vs
+     current, Load slip, moved/gone/below-bar warnings. */
+  .tier-banner { border: 2px solid var(--accent); border-radius: 12px; padding: 14px; margin-bottom: 10px; background: var(--card, transparent); }
+  .tier-banner .tb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tier-banner .tb-tier { font-family: "Archivo", system-ui, sans-serif; font-weight: 800; font-size: 26px; line-height: 1; }
+  .tier-banner .tb-test { font-family: "Archivo", system-ui, sans-serif; font-weight: 800; font-size: 12px; padding: 4px 8px; border-radius: 999px; background: var(--warn); color: #141002; }
+  .tier-banner .tb-leg { font-size: 17px; font-weight: 700; margin-top: 8px; }
+  .tier-banner .tb-game { font-size: 13px; color: var(--dim); margin-top: 2px; }
+  .tier-banner .tb-cmp { margin-top: 10px; font-size: 14px; line-height: 1.5; }
+  .tier-banner .tb-warn { margin-top: 10px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 14px; font-weight: 600; }
+  .tier-banner .tb-slip { margin-top: 12px; }
+  .tier-banner .tb-slip a { display: inline-block; padding: 10px 16px; border-radius: 9px; background: var(--accent); color: #0b120e; font-size: 15px; font-weight: 800; text-decoration: none; }
+  .tier-banner .tb-nolink { margin-top: 12px; font-size: 13px; color: var(--dim); }
+
   .price-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
   .cell { border-radius: 8px; background: var(--bg); border: 1px solid transparent; padding: 8px 4px; min-width: 0; }
   .cell.best { border: 2px solid var(--accent); }
@@ -527,11 +550,11 @@
       <h2>Settings</h2>
       <p>Push notifications &mdash; turn on the sports you want alerts for. Off means no pushes for that sport.</p>
       <div class="settings-row">
-        <span>NBA notifications<span class="sub">Placeable NBA lines</span></span>
+        <span>NBA notifications<span class="sub">Tiered NBA lines (A $5 &middot; B $2 &middot; C $1)</span></span>
         <button type="button" class="switch" id="toggleNba" role="switch" aria-checked="false" aria-label="NBA notifications"><span class="knob"></span></button>
       </div>
       <div class="settings-row">
-        <span>NHL notifications<span class="sub">Placeable NHL lines</span></span>
+        <span>NHL notifications<span class="sub">Live NHL subset ($2 &middot; Shots 52%+ &middot; 2+ sharp anchors)</span></span>
         <button type="button" class="switch" id="toggleNhl" role="switch" aria-checked="false" aria-label="NHL notifications"><span class="knob"></span></button>
       </div>
       <p id="settingsStatus"></p>
@@ -554,8 +577,8 @@
       <h2>About this board</h2>
       <p>Player props &mdash; straight main O/U lines &middot; DraftKings + FanDuel. Main .5 lines near &minus;110, Over and Under, DraftKings and FanDuel side by side against the same fair price. Alt lines are NOT on this board.</p>
       <p>A prop&rsquo;s fair price is a sharp consensus anchor (Pinnacle, Novig, ProphetX, Kalshi and the other sharp books) excluding both DraftKings and FanDuel. Game lines use a Pinnacle no-vig price at the same line only.</p>
-      <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The placeable slice &mdash; the lines worth betting &mdash; is 60%+ estimated hit rate at +5% EV, or 55&ndash;60% at +8% EV. The board refreshes every 5 min, 8 AM until the last game tips off.</p>
-      <p>NHL is a paper trial for now: the lines are tracked and graded, but there are no NHL pushes and no real bets yet.</p>
+      <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The lines worth betting are tiered by estimated hit rate and EV: <b>A ($5)</b> &mdash; 60%+ at +8% EV; <b>B ($2)</b> &mdash; 60%+ at +5% EV, or 55&ndash;60% at +8% EV; <b>C ($1)</b> &mdash; +5% EV outside the 50&ndash;55% band (Points lines need 60%+ for B and C). Before noon ET, only A lines and underdogs tier &mdash; morning prices are stale. A line tiers once, at the first refresh where it qualifies; tapping its push opens a banner with the tier, the flagged price vs now, and a Load-slip button. The board refreshes every 5 min, 8 AM until the last game tips off.</p>
+      <p>NHL is live on one subset (since Dec 19, 2026): Shots on Goal at 52%+ estimated hit rate with 2+ sharp books in the anchor, $2 flat, with pushes. Every other NHL line stays paper &mdash; tracked and graded, no push, no bet.</p>
       <p>NFL is a paper trial too (since Dec 18, 2026): Passing/Rushing/Receiving Yards, Receptions, and Pass Touchdowns plus game lines, tracked and graded through the Super Bowl, with no NFL pushes and no real bets. It is re-judged Feb 16, 2027.</p>
     </div>
   </div>
@@ -1511,6 +1534,180 @@ function evBadgeHtml(ev, big) {
   return '<div class="ev-badge ' + cls + (big ? " big" : "") + '">' + fmtPct(n) + "</div>";
 }
 
+// Tier badge (Dec 19 2026): NBA A/B/C with stake, NHL live
+// subset badge. Rows without tier/live fields (older boards,
+// paper lines) show nothing.
+function tierBadgeHtml(r) {
+  if (r.tier) {
+    return '<div><span class="tier-badge tier-' + String(r.tier).toLowerCase() + '">' +
+      r.tier + " \u00b7 $" + r.stake + "</span></div>";
+  }
+  if (r.live) {
+    return '<div><span class="tier-badge tier-nhl">NHL \u00b7 $' + r.stake + "</span></div>";
+  }
+  return "";
+}
+
+function fmtLineKeyLine(line) {
+  if (line === null || line === undefined) return "";
+  var n = Number(line);
+  if (isNaN(n)) return String(line);
+  return (n % 1 === 0) ? String(Math.round(n)) : String(n);
+}
+
+function rowLineKey(r) {
+  return [r.gameDate, r.game, r.player || "", r.market, r.side,
+          fmtLineKeyLine(r.line)].join("|");
+}
+
+function parseLineKey(key) {
+  var parts = String(key).split("|");
+  return {
+    gameDate: parts[0] || "", game: parts[1] || "",
+    player: parts[2] || "", market: parts[3] || "",
+    side: parts[4] || "", line: parts[5] || ""
+  };
+}
+
+function sharpCount(r) {
+  var n = 0;
+  (r.anchor || []).forEach(function (b) {
+    if (SHARP_BOOKS.indexOf(String(b).toLowerCase()) !== -1) n++;
+  });
+  return n;
+}
+
+// Tier bar check for the landing banner's below-bar warning
+// (Dec 19 2026). Mirrors build_board.tier_for_row's bars
+// without the morning gate: the question is whether the line
+// still meets its tier's bar at current values.
+function tierMeetsBar(tier, r) {
+  var fp = Number(r.fairProb), ev = Number(r.bestEv);
+  if (isNaN(fp) || isNaN(ev)) return false;
+  var pointsBelow60 = r.market === "Points" && fp < 0.60;
+  if (tier === "A") return fp >= 0.60 && ev >= 8;
+  if (tier === "B") {
+    return ((fp >= 0.60 && ev >= 5) || (fp >= 0.55 && fp < 0.60 && ev >= 8)) && !pointsBelow60;
+  }
+  if (tier === "C") return ev >= 5 && !(fp >= 0.50 && fp < 0.55) && !pointsBelow60;
+  if (tier === "NHL") return r.market === "Shots on Goal" && fp >= 0.52 && sharpCount(r) >= 2;
+  return false;
+}
+
+function fmtOddsSigned(o) {
+  if (o === null || o === undefined || isNaN(Number(o))) return "n/a";
+  var n = Number(o);
+  return (n > 0 ? "+" : "") + n;
+}
+
+// Landing banner for a tier/live push (?push=<lineKey>,
+// Dec 19 2026): the push title vanishes once tapped, so the
+// banner restates tier + stake, shows flagged vs current
+// values, offers the Load-slip button, and warns when the
+// number moved, the line is gone, or EV fell below the bar.
+function pushBannerHtml(key, params) {
+  var sport = params.get("sport") === "nhl" ? "nhl" : "nba";
+  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var rows = sec.rows || [];
+  var state = (sport === "nhl" ? sec.liveToday : data.tiersToday) || {};
+  var parsed = parseLineKey(key);
+  var row = null, movedTo = null;
+  rows.forEach(function (r) {
+    if (rowLineKey(r) === key) row = r;
+  });
+  if (!row) {
+    rows.forEach(function (r) {
+      var p = parseLineKey(rowLineKey(r));
+      if (p.gameDate === parsed.gameDate && p.game === parsed.game &&
+          p.player === parsed.player && p.market === parsed.market &&
+          p.side === parsed.side && p.line !== parsed.line) movedTo = r;
+    });
+  }
+  // Tier record: live row first, then the carried state, then
+  // URL params (the one-off test push against a pre-tier board).
+  var tier = null, stake = null, flagged = null;
+  if (row && (row.tierFlagged || row.liveFlagged)) {
+    flagged = row.tierFlagged || row.liveFlagged;
+    tier = row.tier || "NHL";
+    stake = row.stake;
+  } else if (state[key]) {
+    flagged = state[key];
+    tier = state[key].tier || "NHL";
+    stake = state[key].stake;
+  }
+  if (!tier && params.get("tier")) {
+    tier = params.get("tier");
+    stake = params.get("stake");
+    flagged = {
+      odds: params.get("odds"), ev: params.get("ev"),
+      fp: params.get("fp"), book: params.get("book"),
+      betLink: params.get("link"), ts: null
+    };
+  }
+  var isTest = params.get("test") === "1";
+  var desc = parsed.player
+    ? (parsed.player + " " + parsed.market + " " + parsed.side + " " + parsed.line)
+    : parsed.side;
+  var head = tier
+    ? (tier === "NHL" ? "NHL \u00b7 $" + stake : tier + " \u00b7 $" + stake)
+    : "Sharp Lines";
+  var html = '<div class="tier-banner"><div class="tb-head">' +
+    '<span class="tb-tier">' + head + "</span>" +
+    (isTest ? '<span class="tb-test">TEST PUSH</span>' : "") + "</div>";
+  html += '<div class="tb-leg">' + desc + "</div>" +
+    '<div class="tb-game">' + parsed.game + "</div>";
+  if (flagged) {
+    html += '<div class="tb-cmp">Flagged at <b>' + fmtOddsSigned(flagged.odds) +
+      "</b> (" + (flagged.book || "\u2014") + ") \u00b7 " +
+      (flagged.fp === null || flagged.fp === undefined ? "\u2014" : Math.round(Number(flagged.fp) * 100) + "%") +
+      " \u00b7 +" + Number(flagged.ev || 0).toFixed(1) + "% EV";
+    if (row) {
+      var curOdds = (flagged.book === "DraftKings") ? row.dk
+        : (flagged.book === "FanDuel") ? row.fd
+        : (row.bestBook === "DraftKings" ? row.dk : row.fd);
+      html += "<br>Now <b>" + fmtOddsSigned(curOdds) + "</b> (" +
+        (flagged.book || row.bestBook || "\u2014") + ") \u00b7 " +
+        Math.round(Number(row.fairProb || 0) * 100) + "% \u00b7 +" +
+        Number(row.bestEv || 0).toFixed(1) + "% EV";
+    }
+    html += "</div>";
+  }
+  if (!row && movedTo) {
+    html += '<div class="tb-warn">The line number moved &mdash; it is now ' +
+      movedTo.side + " " + fmtLineKeyLine(movedTo.line) +
+      " (flagged at " + parsed.line + "). A moved number is a different bet &mdash; check the current line before betting.</div>";
+  } else if (!row) {
+    html += '<div class="tb-warn">This line is no longer on the board &mdash; it may have moved, or the game has tipped off.</div>';
+  } else if (tier && !tierMeetsBar(tier, row)) {
+    html += '<div class="tb-warn">Heads up: this line no longer meets the ' +
+      (tier === "NHL" ? "NHL live" : "Tier " + tier) + " bar &mdash; now +" +
+      Number(row.bestEv || 0).toFixed(1) + "% EV at " +
+      Math.round(Number(row.fairProb || 0) * 100) + "%.</div>";
+  }
+  var link = null, linkBook = null;
+  if (row) {
+    var book = (flagged && flagged.book) || row.bestBook;
+    link = book === "DraftKings" ? row.dkLink : row.fdLink;
+    linkBook = book;
+    if (!link) {
+      link = row.bestBook === "DraftKings" ? row.dkLink : row.fdLink;
+      linkBook = row.bestBook;
+    }
+  }
+  if (!link && flagged && flagged.betLink) {
+    link = flagged.betLink;
+    linkBook = flagged.book;
+  }
+  if (link && /^https:\/\/(sportsbook\.draftkings\.com|[^/]*\.fanduel\.com)\//.test(link)) {
+    html += '<div class="tb-slip"><a href="' + link + '" target="_blank" rel="noopener">Load slip on ' +
+      (linkBook || "book") + " \u2197</a></div>";
+  } else {
+    html += '<div class="tb-nolink">No bet link on the board for this line right now.</div>';
+  }
+  html += "</div>";
+  return html;
+}
+
 function bookCellHtml(book, odds, ev, isBest, link) {
   var label = book + (isBest ? " \u2605 best" : "");
   var sub;
@@ -1549,7 +1746,7 @@ function hitRateHtml(r) {
 
 function playCardHtml(r, featured) {
   var title = rowTitle(r);
-  var badge = '<div class="ev-wrap">' + evBadgeHtml(r.bestEv, featured) +
+  var badge = '<div class="ev-wrap">' + tierBadgeHtml(r) + evBadgeHtml(r.bestEv, featured) +
     '<div class="ev-caption">best EV \u00b7 ' + (r.bestBook || "\u2014") + "</div></div>";
   var grid = '<div class="price-grid">' +
     bookCellHtml("DraftKings", r.dk, r.dkEv, r.bestBook === "DraftKings", r.dkLink) +
@@ -1591,7 +1788,7 @@ function boardRowHtml(r, idx) {
   return '<article class="row"' + dataIdx + '><div class="left"><div class="row-title">' + rowTitle(r) + "</div>" +
     '<div class="row-sub">' + rowSubtitle(r) + "</div>" +
     '<div class="row-line">' + line + "</div>" + anchor + flipHtml(r) + hit + "</div>" +
-    '<div class="ev-wrap">' + evBadgeHtml(r.bestEv, false) + "</div></article>";
+    '<div class="ev-wrap">' + tierBadgeHtml(r) + evBadgeHtml(r.bestEv, false) + "</div></article>";
 }
 
 function flaggedRowHtml(r) {
@@ -1698,19 +1895,26 @@ function render() {
   if (mainEl) mainEl.classList.remove("lab-active");
   if (labSec) labSec.classList.add("hidden");
 
-  // tapped push (?push=<batchId>): show exactly the lines from the
-  // notification that was tapped, so they don't vanish with it —
-  // the push URL carries the batch id, and board.json carries the
-  // batch in recentPushes (written by send_push_alerts.py).
+  // tapped push (?push=...): a lineKey (contains "|") opens the
+  // tier landing banner (Dec 19 2026); a legacy batch id shows
+  // exactly the lines from the notification that was tapped, so
+  // they don't vanish with it — board.json carries the batch in
+  // recentPushes (written by send_push_alerts.py).
   var tapped = $("tappedPush");
   if (tapped) {
-    var batchId = null;
-    try { batchId = new URLSearchParams(window.location.search).get("push"); } catch (e) { batchId = null; }
+    var pushParams = null;
+    try { pushParams = new URLSearchParams(window.location.search); } catch (e) { pushParams = null; }
+    var batchId = pushParams ? pushParams.get("push") : null;
     if (!batchId) {
       tapped.innerHTML = "";
       tapped.style.display = "none";
       stopPushPoll();
       pushPollDead = null;
+    } else if (batchId.indexOf("|") !== -1) {
+      tapped.style.display = "";
+      stopPushPoll();
+      pushPollDead = null;
+      tapped.innerHTML = pushBannerHtml(batchId, pushParams);
     } else {
       tapped.style.display = "";
       var batches = data.recentPushes || [];
@@ -1728,7 +1932,9 @@ function render() {
           var bet = a.betLink ? '<div class="bet-link"><a href="' + a.betLink + '" target="_blank" rel="noopener">Bet on ' + (a.book || "book") + " \u2197</a></div>" : "";
           html += '<article class="play"><div class="play-top"><div class="left"><h3>' + a.game + " &mdash; " + desc + "</h3>" +
             '<div class="play-sub">' + sub + "</div>" + bet + "</div>" +
-            '<div class="ev-wrap">' + evBadgeHtml(a.bestEv, false) +
+            '<div class="ev-wrap">' +
+            (a.tier ? '<div><span class="tier-badge tier-' + String(a.tier).toLowerCase() + '">' + a.tier + " \u00b7 $" + a.stake + "</span></div>" : "") +
+            evBadgeHtml(a.bestEv, false) +
             '<div class="ev-caption">best EV &middot; ' + bookShort + "</div></div></div>" +
             (a.flip ? '<div class="flip-pill">' + a.flip + "</div>" : "") + "</article>";
         });
@@ -2092,13 +2298,13 @@ saveBtn.addEventListener("click", function () {
     function showOn() {
       btn.textContent = 'Push alerts on \u2014 tap to turn off';
       btn.disabled = false;
-      setStatus('You will get a push for each new placeable line.');
+      setStatus('You will get a push for each new tiered line.');
       if (OS) { refreshDiag(OS); }
     }
     function showOff() {
       btn.textContent = 'Enable push alerts';
       btn.disabled = false;
-      setStatus('Get a push on this phone the moment a new placeable line appears.');
+      setStatus('Get a push on this phone the moment a new tiered line appears.');
       if (OS) { refreshDiag(OS); }
     }
     window.OneSignalDeferred = window.OneSignalDeferred || [];
