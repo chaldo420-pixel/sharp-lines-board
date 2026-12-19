@@ -1540,10 +1540,10 @@ function evBadgeHtml(ev, big) {
 function tierBadgeHtml(r) {
   if (r.tier) {
     return '<div><span class="tier-badge tier-' + String(r.tier).toLowerCase() + '">' +
-      r.tier + " \u00b7 $" + r.stake + "</span></div>";
+      r.tier + "</span></div>";
   }
   if (r.live) {
-    return '<div><span class="tier-badge tier-nhl">NHL \u00b7 $' + r.stake + "</span></div>";
+    return '<div><span class="tier-badge tier-nhl">NHL</span></div>';
   }
   return "";
 }
@@ -1649,7 +1649,7 @@ function pushBannerHtml(key, params) {
     ? (parsed.player + " " + parsed.market + " " + parsed.side + " " + parsed.line)
     : parsed.side;
   var head = tier
-    ? (tier === "NHL" ? "NHL \u00b7 $" + stake : tier + " \u00b7 $" + stake)
+    ? (tier === "NHL" ? "NHL" : tier)
     : "Sharp Lines";
   var html = '<div class="tier-banner"><div class="tb-head">' +
     '<span class="tb-tier">' + head + "</span>" +
@@ -1933,7 +1933,7 @@ function render() {
           html += '<article class="play"><div class="play-top"><div class="left"><h3>' + a.game + " &mdash; " + desc + "</h3>" +
             '<div class="play-sub">' + sub + "</div>" + bet + "</div>" +
             '<div class="ev-wrap">' +
-            (a.tier ? '<div><span class="tier-badge tier-' + String(a.tier).toLowerCase() + '">' + a.tier + " \u00b7 $" + a.stake + "</span></div>" : "") +
+            (a.tier ? '<div><span class="tier-badge tier-' + String(a.tier).toLowerCase() + '">' + a.tier + "</span></div>" : "") +
             evBadgeHtml(a.bestEv, false) +
             '<div class="ev-caption">best EV &middot; ' + bookShort + "</div></div></div>" +
             (a.flip ? '<div class="flip-pill">' + a.flip + "</div>" : "") + "</article>";
