@@ -1128,20 +1128,27 @@ function labPickSgp(pool, game, n) {
 // product of its SGP components, each already discounted (verified
 // Dec 11 2026 — three placed SGPx slips matched single x component
 // products exactly: +2858, +4081, +404). So a slip with two
-// same-game groups is multiplied by 0.91 twice. Regular cross-game
-// parlays are NOT discounted (books multiply singles across games).
-var LAB_SGP_HAIRCUT = 0.91;
+// same-game groups is multiplied by the haircut twice. Regular
+// cross-game parlays are NOT discounted (books multiply singles
+// across games).
+// FanDuel split Dec 19 2026 (George approved): the Dec 13 sample
+// was DK-heavy; a Dec 19 split test measured FD factors 0.895 and
+// 0.825 on two 3-leg groups (mean 0.86), multiplying to the
+// combined SGP+ factor. FD haircut is 0.86, DK stays 0.91;
+// realized FD factors from placed slips are logged at video
+// logging and revisited at the Jan 8 2027 review.
+var LAB_SGP_HAIRCUT = { DK: 0.91, FD: 0.86 };
 function labSgpComponents(legs) {
   var counts = {}, n = 0;
   legs.forEach(function (l) { counts[l.game] = (counts[l.game] || 0) + 1; });
   Object.keys(counts).forEach(function (g) { if (counts[g] >= 2) n++; });
   return n;
 }
-function labEv(legs, boost, nosweat, mode, sgpGame) {
+function labEv(legs, boost, nosweat, mode, sgpGame, book) {
   var fair = 1, dec = 1;
   legs.forEach(function (l) { fair *= l.fairProb; dec *= labToDec(l.odds); });
   var comps = labSgpComponents(legs);
-  if (comps > 0) dec *= Math.pow(LAB_SGP_HAIRCUT, comps);
+  if (comps > 0) dec *= Math.pow(LAB_SGP_HAIRCUT[book] || 0.91, comps);
   var raw = fair * dec - 1;
   var winProfit = (dec - 1) * (1 + (boost || 0));
   var loss = (nosweat === null || nosweat === undefined) ? 1 : (1 - nosweat);
@@ -1299,8 +1306,8 @@ function labResultHtml(res, cfg) {
     '<div class="lab-meta">Combined fair <b>' + fairProbPct(ev.fairProb) + "</b> \u00b7 book odds <b>" +
     fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
     evLine +
-    (cfg.mode === "sgpx" ? "<br>SGPx EV is approximate: same-game legs are correlated. Book odds include a ~6% discount per same-game group (estimate from Dec 8, one DK slip; per-group pricing verified Dec 11)." : "") +
-    (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated. Book odds include a ~6% same-game discount estimate (Dec 8, one DK slip)." : "") +
+    (cfg.mode === "sgpx" ? "<br>SGPx EV is approximate: same-game legs are correlated. Book odds include a per-group discount (DraftKings ~9%, FanDuel ~14%, measured Dec 13-19)." : "") +
+    (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated. Book odds include a same-game discount (DraftKings ~9%, FanDuel ~14%, measured Dec 13-19)." : "") +
     "</div>" + labStepsHtml(res, cfg) + "</article>";
 }
 // Build ONE candidate of size n from a pool (null when the pool can't
@@ -1353,7 +1360,7 @@ function runLab() {
       Object.keys(games).forEach(function (g) {
         var cand = labPickSgp(pool, g, n);
         if (!cand.length) return;
-        var cev = labEv(cand, boost, nosweat, "sgp", g);
+        var cev = labEv(cand, boost, nosweat, "sgp", g, book);
         if (cev.american < minOdds) return;
         var cscore = (btype === "none") ? cev.rawEv : cev.promoEv;
         results.push({ n: n, legs: cand, sgpGame: g, ev: cev, score: cscore });
@@ -1372,7 +1379,7 @@ function runLab() {
       if (alt) cands.push(alt);
     });
     cands.forEach(function (c) {
-      var ev = labEv(c.legs, boost, nosweat, mode, c.sgpGame);
+      var ev = labEv(c.legs, boost, nosweat, mode, c.sgpGame, book);
       if (ev.american < minOdds) return; // min total odds
       var score = (btype === "none") ? ev.rawEv : ev.promoEv;
       results.push({ n: n, legs: c.legs, sgpGame: c.sgpGame, ev: ev, score: score });
