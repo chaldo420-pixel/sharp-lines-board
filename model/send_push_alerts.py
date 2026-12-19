@@ -412,7 +412,10 @@ def compute_tier_alerts(prev, new, today):
         note = flip_note(r, old_flagged)
         if note:
             body += f"\n{note}"
-        url = (BOARD_URL + "?push="
+        # George (Dec 19 2026): push tap goes straight to the book
+        # slip via the tier-flag bet link; banner URL is the
+        # fallback when the line has no link.
+        url = rec.get("betLink") or (BOARD_URL + "?push="
                + urllib.parse.quote(k, safe=""))
         record = alert_record(r, note=note, tier=tier,
                               stake=stake, sport="nba")
@@ -457,7 +460,7 @@ def compute_nhl_live_alerts(prev_nhl, new_nhl, today):
         note = flip_note(r, old_flagged)
         if note:
             body += f"\n{note}"
-        url = (BOARD_URL + "?push="
+        url = rec.get("betLink") or (BOARD_URL + "?push="
                + urllib.parse.quote(k, safe="") + "&sport=nhl")
         record = alert_record(r, note=note, tier="NHL",
                               stake=stake, sport="nhl")

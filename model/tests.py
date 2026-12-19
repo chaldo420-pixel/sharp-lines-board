@@ -870,12 +870,29 @@ class TestTierPushes(unittest.TestCase):
             p["body"],
             "P Rebounds Over 10.5 @ -115 (DraftKings) \u00b7 64% "
             "\u00b7 +9.2% EV")
-        self.assertIn("?push=", p["url"])
-        import urllib.parse
-        self.assertIn(urllib.parse.quote(k, safe=""), p["url"])
+        # Direct-to-slip (George, Dec 19 2026): the push URL is
+        # the tier-flag bet link when the line has one.
+        self.assertEqual(p["url"],
+                         "https://sportsbook.draftkings.com/x")
         self.assertEqual(records[0]["tier"], "A")
         self.assertEqual(records[0]["stake"], 5)
         self.assertEqual(records[0]["lineKey"], k)
+
+    def test_no_betlink_falls_back_to_banner_url(self):
+        import send_push_alerts as spa
+        import urllib.parse
+        r = self._row()
+        k = spa.line_key(r)
+        rec = self._rec()
+        rec["betLink"] = None
+        prev = self._board([], {})
+        new = self._board([r], {k: rec})
+        pushes, _records, _keys, _stats = spa.compute_tier_alerts(
+            prev, new, "2026-12-19")
+        self.assertEqual(len(pushes), 1)
+        self.assertIn("?push=", pushes[0]["url"])
+        self.assertIn(urllib.parse.quote(k, safe=""),
+                      pushes[0]["url"])
 
     def test_already_tiered_never_repushes(self):
         import send_push_alerts as spa
