@@ -865,7 +865,7 @@ class TestTierPushes(unittest.TestCase):
         self.assertEqual(keys, [k])
         self.assertEqual(stats["byTier"], {"A": 1, "B": 0, "C": 0})
         p = pushes[0]
-        self.assertEqual(p["title"], "A \u00b7 $5")
+        self.assertEqual(p["title"], "A")
         self.assertEqual(
             p["body"],
             "P Rebounds Over 10.5 @ -115 (DraftKings) \u00b7 64% "
@@ -931,7 +931,7 @@ class TestTierPushes(unittest.TestCase):
             pushes, _r, _k, _s = spa.compute_tier_alerts(
                 prev, new, "2026-12-19")
             self.assertEqual(pushes[0]["title"],
-                             f"{tier} \u00b7 ${stake}")
+                             f"{tier}")
 
 
 class TestWatcherTierRecording(unittest.TestCase):
@@ -2302,7 +2302,7 @@ class TestNhlPushGate(unittest.TestCase):
                 payload = _json.load(f)
             self.assertEqual(len(payload["nhl_live_pushes"]), 1)
             p = payload["nhl_live_pushes"][0]
-            self.assertEqual(p["title"], "NHL \u00b7 $2")
+            self.assertEqual(p["title"], "NHL")
             self.assertEqual(p["lineKey"], lk)
             self.assertIn("sport=nhl", p["url"])
             self.assertTrue(payload["nhl_batch_id"].endswith("-nhl"))
@@ -2417,7 +2417,7 @@ class TestNhlPushGate(unittest.TestCase):
             self.assertTrue(out["nhl_push_enabled"])
             self.assertEqual(out["nba"]["push_count"], 1)
             self.assertEqual(out["nba"]["pushes"][0]["title"],
-                             "A \u00b7 $5")
+                             "A")
             self.assertTrue(out["nba"]["would_send"])
             self.assertEqual(out["nba"]["filters"],
                              spa.sport_filters("nba"))

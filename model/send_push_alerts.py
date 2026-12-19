@@ -29,7 +29,7 @@ ET only the A bar and dog lines tier). This sender diffs
 tiersToday: a lineKey newly present in the new board's
 tiersToday pushes exactly once (per-lineKey dedupe — a moved
 line number is a new lineKey and pushes fresh). Title
-"A · $5" / "B · $2" / "C · $1"; body "<Player> <Market>
+"A" / "B" / "C" (tier letter only, no dollar amount); body "<Player> <Market>
 <Side> <Line> @ <odds> (<Book>) · <fp>% · +<EV>% EV"; click
 URL opens the board's landing banner for that lineKey
 (?push=<urlencoded lineKey>), which shows tier/stake, flagged
@@ -37,7 +37,7 @@ vs current values, and a Load-slip button.
 
 NHL live (Dec 19 2026, George): the live subset — Shots on
 Goal, fairProb >= 0.52, >= 2 sharp anchor books, $2 flat —
-pushes the same way (title "NHL · $2", click URL adds
+pushes the same way (title "NHL", click URL adds
 &sport=nhl so the banner reads the NHL section). Non-live NHL
 lines never push. NHL_PUSH_ENABLED is the kill switch for
 NHL live pushes; SPORT_FILTER_ENABLED routes NHL pushes only
@@ -407,7 +407,7 @@ def compute_tier_alerts(prev, new, today):
             continue  # tiered this refresh implies the row is live
         tier = rec.get("tier")
         stake = rec.get("stake")
-        title = f"{tier} \u00b7 ${stake}"
+        title = f"{tier}"  # tier letter only (George, Dec 19 2026): stakes may change; push text must not hardcode dollars
         body = fmt_tier_body(r, rec)
         note = flip_note(r, old_flagged)
         if note:
@@ -457,7 +457,7 @@ def compute_nhl_live_alerts(prev_nhl, new_nhl, today):
         if r is None:
             continue
         stake = rec.get("stake") or 2
-        title = f"NHL \u00b7 ${stake}"
+        title = "NHL"
         body = fmt_tier_body(r, rec)
         note = flip_note(r, old_flagged)
         if note:
@@ -760,7 +760,7 @@ def prepare(prev_path, new_path, payload_path):
 
 def send_tier_push(app_id, api_key, push, sport="nba"):
     """Send ONE tier/live notification (Dec 19 2026): title
-    "A · $5" / "B · $2" / "C · $1" / "NHL · $2", body the
+    "A" / "B" / "C" / "NHL" (tier letter only), body the
     line, click URL the board's landing banner for the
     lineKey. Audience = the sport's segment/tag filter."""
     segments, filters = audience_for(sport)
