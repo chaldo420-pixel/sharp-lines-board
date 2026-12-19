@@ -1765,7 +1765,10 @@ function playCardHtml(r, featured) {
       '<span>\u2014 model\u2019s fair probability for this line</span></div>';
   }
   var foot = "";
-  if (r.kind === "prop") {
+  if (r.tier && !isSharpAnchored(r)) {
+    foot = '<div class="anchor-note">Tiered earlier today, but the anchor has since degraded (' +
+      anchorLabel(r) + ") \u2014 the market may have been pulled or moved at the book. Check the slip price before betting.</div>";
+  } else if (r.kind === "prop") {
     foot = '<div class="anchor-note">Straight main O/U line \u2014 fair price is the consensus anchor (' +
       anchorLabel(r) + ") at the same line, excluding both DraftKings and FanDuel.</div>";
   }
@@ -1985,6 +1988,10 @@ function render() {
   var comparable = rows.filter(isComparable);
   var flaggedAll = rows.filter(function (r) { return r.flag === "line-differs"; });
   var playsAll = sortRows(comparable.filter(function (r) {
+    // A line that tiered today stays in Plays even if its anchor
+    // later degrades (Dec 19 2026: Coby White Tier A vanished from
+    // Plays when ProphetX pulled the market minutes after the push).
+    if (!r.suppressed && r.tier) return true;
     return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
   }), "ev");
   var plays = activeGame === "all" ? playsAll : playsAll.filter(function (r) { return r.game === activeGame; });
