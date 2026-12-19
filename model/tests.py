@@ -2120,11 +2120,12 @@ class TestPerSportPushAudience(unittest.TestCase):
             result = spa.send_push("app", "key", ["line"], "20261202-1800",
                                    sport="nba")
             self.assertEqual(result["id"], "notif-1")
-            self.assertEqual(captured["body"]["included_segments"],
-                             ["Active Subscriptions"])
+            # OneSignal ignores included_segments when filters are
+            # set (and will error on it) — filters only, no segments.
+            self.assertNotIn("included_segments", captured["body"])
             self.assertEqual(captured["body"]["filters"],
                              spa.sport_filters("nba"))
-            # Flag off: the same call carries no filters.
+            # Flag off: the same call carries segments, no filters.
             spa.SPORT_FILTER_ENABLED = False
             try:
                 spa.send_push("app", "key", ["line"], "20261202-1800",
@@ -2132,6 +2133,8 @@ class TestPerSportPushAudience(unittest.TestCase):
             finally:
                 spa.SPORT_FILTER_ENABLED = True
             self.assertNotIn("filters", captured["body"])
+            self.assertEqual(captured["body"]["included_segments"],
+                             ["Active Subscriptions"])
         finally:
             spa.urllib.request.urlopen = real_urlopen
             spa.SPORT_FILTER_ENABLED = True

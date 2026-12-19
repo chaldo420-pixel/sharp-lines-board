@@ -597,14 +597,17 @@ def send_push(app_id, api_key, alerts, batch_id, sport="nba"):
                    f"line{'s' if n != 1 else ''}")
     body = {
         "app_id": app_id,
-        "included_segments": segments,
         "headings": {"en": heading},
         "contents": {"en": "\n\n".join(alerts)},
         "url": BOARD_URL + "?push=" + batch_id,
         "data": {"kind": "slice-alert", "count": n, "batch": batch_id},
     }
     if filters is not None:
+        # OneSignal ignores included_segments when filters are set and
+        # warns it will become an error — send filters only.
         body["filters"] = filters
+    else:
+        body["included_segments"] = segments
     req = urllib.request.Request(
         API_URL,
         data=json.dumps(body).encode("utf-8"),
@@ -758,7 +761,6 @@ def send_tier_push(app_id, api_key, push, sport="nba"):
     segments, filters = audience_for(sport)
     body = {
         "app_id": app_id,
-        "included_segments": segments,
         "headings": {"en": push["title"]},
         "contents": {"en": push["body"]},
         "url": push["url"],
@@ -768,7 +770,11 @@ def send_tier_push(app_id, api_key, push, sport="nba"):
                  "lineKey": push.get("lineKey")},
     }
     if filters is not None:
+        # OneSignal ignores included_segments when filters are set and
+        # warns it will become an error — send filters only.
         body["filters"] = filters
+    else:
+        body["included_segments"] = segments
     req = urllib.request.Request(
         API_URL,
         data=json.dumps(body).encode("utf-8"),
