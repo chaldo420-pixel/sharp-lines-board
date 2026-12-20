@@ -648,6 +648,9 @@ var hasLoaded = false;
 // poll for the newer board instead of wrongly saying the push
 // rolled off. pushPollDead remembers a batch we already waited out
 // so the next auto-refresh doesn't start polling for it again.
+// Tier banners poll the same way (Dec 20 2026) when the copy
+// predates the tiering refresh and has no tier record yet; the
+// banner's Load-slip button never waits on the poll.
 var pushPollTimer = null;
 var pushPollBatchId = null;
 var pushPollDeadline = 0;
@@ -1679,11 +1682,34 @@ function pushBannerHtml(key, params) {
     }
     html += "</div>";
   }
+  if (!flagged && !movedTo) {
+    // Tier record not in the loaded board copy yet (Dec 20 2026:
+    // the push fires on the fresh build, the page can still hold
+    // the previous refresh — Barrett Threes rendered with no tier
+    // or odds). The Load-slip button below renders immediately
+    // either way; the bet never waits on the details. While the
+    // catch-up poll runs, say so; once it has waited out, show
+    // the row's current values instead of stale flagged ones.
+    if (row && pushPollDead === key) {
+      var curBook2 = row.bestBook;
+      var curOdds2 = curBook2 === "DraftKings" ? row.dk : row.fd;
+      var curEv = Number(row.bestEv || 0);
+      html += '<div class="tb-cmp">Now <b>' + fmtOddsSigned(curOdds2) +
+        "</b> (" + (curBook2 || "\u2014") + ") \u00b7 " +
+        Math.round(Number(row.fairProb || 0) * 100) + "% \u00b7 " +
+        (curEv >= 0 ? "+" : "") + curEv.toFixed(1) + "% EV</div>";
+    } else if (pushPollDead !== key) {
+      html += '<div class="tb-cmp">Confirming tier details&hellip; the slip below is ready now.</div>';
+    }
+  }
   if (!row && movedTo) {
     html += '<div class="tb-warn">The line number moved &mdash; it is now ' +
       movedTo.side + " " + fmtLineKeyLine(movedTo.line) +
       " (flagged at " + parsed.line + "). A moved number is a different bet &mdash; check the current line before betting.</div>";
-  } else if (!row) {
+  } else if (!row && (flagged || pushPollDead === key)) {
+    // Only call the line gone once the board copy is current
+    // enough to know — during the catch-up poll the row may
+    // simply not have arrived yet.
     html += '<div class="tb-warn">This line is no longer on the board &mdash; it may have moved, or the game has tipped off.</div>';
   } else if (tier && !tierMeetsBar(tier, row)) {
     html += '<div class="tb-warn">Heads up: this line no longer meets the ' +
@@ -1713,6 +1739,26 @@ function pushBannerHtml(key, params) {
   }
   html += "</div>";
   return html;
+}
+
+// True when the loaded board copy already carries this push's
+// tier record (row stamp, carried tiersToday/liveToday state, or
+// test-push URL params). False means the copy predates the
+// tiering refresh — render() polls for a newer board while the
+// banner's Load-slip button stays live (Dec 20 2026).
+function bannerTierKnown(key, params) {
+  if (params && params.get("tier")) return true;
+  var sport = params && params.get("sport") === "nhl" ? "nhl" : "nba";
+  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var state = (sport === "nhl" ? sec.liveToday : data.tiersToday) || {};
+  if (state[key]) return true;
+  var rows = sec.rows || [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rowLineKey(rows[i]) === key) {
+      return !!(rows[i].tierFlagged || rows[i].liveFlagged);
+    }
+  }
+  return false;
 }
 
 function bookCellHtml(book, odds, ev, isBest, link) {
@@ -1922,8 +1968,21 @@ function render() {
       pushPollDead = null;
     } else if (batchId.indexOf("|") !== -1) {
       tapped.style.display = "";
-      stopPushPoll();
-      pushPollDead = null;
+      // Tier banner (Dec 20 2026): the push fires on the fresh
+      // build but this page can still hold the previous refresh,
+      // whose copy has no tier record yet — the banner then
+      // rendered without tier or odds (Barrett Threes, Dec 20).
+      // Poll for the newer board like the batch path does; the
+      // banner and its Load-slip button render immediately
+      // either way, and the details fill in when the record
+      // lands. A record still missing after the poll waits out
+      // (pushPollDead) stays on the fallback — no re-polling.
+      if (bannerTierKnown(batchId, pushParams)) {
+        stopPushPoll();
+        pushPollDead = null;
+      } else if (pushPollDead !== batchId) {
+        startPushPoll(batchId);
+      }
       tapped.innerHTML = pushBannerHtml(batchId, pushParams);
     } else {
       tapped.style.display = "";
