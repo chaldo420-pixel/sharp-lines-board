@@ -1670,15 +1670,15 @@ function pushBannerHtml(key, params) {
     html += '<div class="tb-cmp">Flagged at <b>' + fmtOddsSigned(flagged.odds) +
       "</b> (" + (flagged.book || "\u2014") + ") \u00b7 " +
       (flagged.fp === null || flagged.fp === undefined ? "\u2014" : Math.round(Number(flagged.fp) * 100) + "%") +
-      " \u00b7 +" + Number(flagged.ev || 0).toFixed(1) + "% EV";
+      " \u00b7 " + fmtEv(Number(flagged.ev || 0));
     if (row) {
       var curOdds = (flagged.book === "DraftKings") ? row.dk
         : (flagged.book === "FanDuel") ? row.fd
         : (row.bestBook === "DraftKings" ? row.dk : row.fd);
       html += "<br>Now <b>" + fmtOddsSigned(curOdds) + "</b> (" +
         (flagged.book || row.bestBook || "\u2014") + ") \u00b7 " +
-        Math.round(Number(row.fairProb || 0) * 100) + "% \u00b7 +" +
-        Number(row.bestEv || 0).toFixed(1) + "% EV";
+        Math.round(Number(row.fairProb || 0) * 100) + "% \u00b7 " +
+        fmtEv(Number(row.bestEv || 0));
     }
     html += "</div>";
   }
@@ -1713,8 +1713,8 @@ function pushBannerHtml(key, params) {
     html += '<div class="tb-warn">This line is no longer on the board &mdash; it may have moved, or the game has tipped off.</div>';
   } else if (tier && !tierMeetsBar(tier, row)) {
     html += '<div class="tb-warn">Heads up: this line no longer meets the ' +
-      (tier === "NHL" ? "NHL live" : "Tier " + tier) + " bar &mdash; now +" +
-      Number(row.bestEv || 0).toFixed(1) + "% EV at " +
+      (tier === "NHL" ? "NHL live" : "Tier " + tier) + " bar &mdash; now " +
+      fmtEv(Number(row.bestEv || 0)) + " at " +
       Math.round(Number(row.fairProb || 0) * 100) + "%.</div>";
   }
   var link = null, linkBook = null;
