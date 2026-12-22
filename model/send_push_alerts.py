@@ -290,7 +290,7 @@ def fmt_alert(r, crossed=False):
     else:
         desc = r["side"]
     text = (f"{game} \u2014 {desc}, {fmt_odds(r['bestBook'], r)}, "
-            f"+{r['bestEv']:.1f}% EV, ~{round(r['fairProb'] * 100)}% hit")
+            f"{r['bestEv']:+.1f}% EV, ~{round(r['fairProb'] * 100)}% hit")
     if crossed:
         text += " (crossed into slice)"
     return text
@@ -364,7 +364,7 @@ def fmt_tier_body(r, rec):
     if ev is None:
         ev = r.get("bestEv") or 0
     return (f"{desc} @ {odds_s} ({book}) \u00b7 "
-            f"{round(fp * 100)}% \u00b7 +{ev:.1f}% EV")
+            f"{round(fp * 100)}% \u00b7 {ev:+.1f}% EV")
 
 
 def _today_state(board, field, today):
