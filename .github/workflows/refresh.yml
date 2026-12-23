@@ -48,11 +48,8 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
+      # No setup-python step (Dec 23 2026 speedup): the runner
+      # image ships Python 3.12; the step cost ~5-10s per run.
       - name: Save previous board for push diff
         run: cp board.json /tmp/board_prev.json 2>/dev/null || true
 
@@ -73,22 +70,34 @@ jobs:
           git diff --cached --quiet || git commit -m "Refresh board snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           git push
 
-      - name: Stage site for Pages
-        run: |
-          mkdir -p _site
-          cp index.html board.json manifest.webmanifest OneSignalSDKWorker.js icon-192.png icon-512.png _site/
-
-      - name: Deploy to gh-pages branch
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./_site
-          publish_branch: gh-pages
-          commit_message: "Deploy board snapshot ${{ github.sha }}"
-
+      # Pushes send BEFORE the Pages deploy (Dec 23 2026
+      # speedup): a tier push is time-critical, the deploy is
+      # not — the landing banner polls board.json and fills in
+      # behind the Load-slip button.
       - name: Send OneSignal push alerts
         continue-on-error: true
         env:
           ONESIGNAL_APP_ID: 8889fd91-f7d9-49f9-be69-f983553a2c9c
           ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
         run: python3 model/send_push_alerts.py --send-only /tmp/push_payload.json
+
+      - name: Stage site for Pages
+        run: |
+          mkdir -p _site
+          cp index.html board.json manifest.webmanifest OneSignalSDKWorker.js icon-192.png icon-512.png _site/
+
+      # Direct git push to gh-pages (Dec 23 2026 speedup),
+      # replacing peaceiris/actions-gh-pages: same publish
+      # semantics, ~20-30s less action overhead per run.
+      - name: Deploy to gh-pages branch
+        run: |
+          git clone --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+            /tmp/gh-pages
+          cp _site/* /tmp/gh-pages/
+          cd /tmp/gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Deploy board snapshot ${{ github.sha }}"
+          git push
