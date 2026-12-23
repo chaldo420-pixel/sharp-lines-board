@@ -602,7 +602,7 @@ var PIN_HASH = "27aa85d9579166a014c206c41971b23eadb20ac6a42aca4a88f7e64cf25fa6a2
 // repo copy ever fails to load.
 var DATA_URL = "https://raw.githubusercontent.com/chaldo420-pixel/sharp-lines-board/main/board.json";
 var DATA_FALLBACK_URL = "./board.json";
-var REFRESH_MS = 5 * 60 * 1000;
+var REFRESH_MS = 30 * 1000; // Dec 23 2026: board refreshes every 2 min; poll at 30s so an open page never sits stale
 
 var SHARP_BOOKS = ["pinnacle", "novig", "prophetx", "betonline", "bookmaker", "circa", "kalshi", "polymarket", "sporttrade"];
 var SHORT_NAMES = {
