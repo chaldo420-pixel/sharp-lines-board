@@ -230,12 +230,23 @@ def _get_json(path, params, counter):
     logged; only the endpoint path is.
     """
     url = _build_url(path, params)
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    # gzip (Dec 23 2026): Hobby caps data at 25 GB/day counted
+    # as sent; uncompressed bulk payloads burned it by 1:46 PM
+    # ET on a 15-game slate at 2-min cadence (429 until 00:00
+    # UTC). Compressed responses run 14-20x smaller per
+    # PropLine, so the same cadence uses ~1/15th the allowance.
+    req = urllib.request.Request(
+        url, headers={"Accept": "application/json",
+                      "Accept-Encoding": "gzip"})
     counter[0] += 1
     try:
         opener = urllib.request.build_opener(_NoRedirect())
         with opener.open(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding") == "gzip":
+                import gzip as _gzip
+                raw = _gzip.decompress(raw)
+            return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         # Do not include the URL (it carries the credential).
         raise RuntimeError(
