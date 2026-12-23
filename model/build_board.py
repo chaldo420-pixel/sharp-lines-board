@@ -34,13 +34,13 @@ Rules (same model as the Sharp Lines Dashboard):
     (rows=[], today's flaggedToday and lastTipoff kept) so the
     board clears completely instead of freezing on the last
     pre-tip snapshot; later runs exit quietly. Zero API calls.
-  * Cadence: the trigger fires every 5 minutes (cron-job.org)
-    and the model refreshes every 5 minutes, any slate size
-    (Dec 2 2026, George: 5 min always — the Hobby upgrade
-    removed the free-tier budget reason for the old 10-min
-    busy-slate cadence; busy slates used to be 20/15 min, then
-    10 min from Nov 27, 2026 to test usage against the
-    1,000/day cap). The interval is read from the
+  * Cadence: the trigger fires every 2 minutes (cron-job.org)
+    and the model refreshes every 2 minutes, any slate size
+    (Dec 23 2026, George: 2 min always — Tier A median life
+    was 9.9 min at 5-min cadence with 25% capture; post-bulk
+    usage Dec 19-22 was 1,210-1,597 calls/day vs the 5,000
+    Hobby cap, so 2-min projects ~3,000-4,000/day. Earlier:
+    5 min from Dec 2 2026 after the Hobby upgrade). The interval is read from the
     already-checked-out board.json (zero PropLine calls to
     decide). If the last snapshot
     is newer than the tier interval the run exits SKIPPED with
@@ -163,11 +163,11 @@ def _section(board, section):
 def _tier_interval(game_count):
     """Refresh interval (minutes) for today's game count.
 
-    5 minutes always (Dec 2 2026, George: Hobby upgrade removed
-    the free-tier budget reason for the old 10-min busy-slate
-    cadence). The trigger fires every 5 minutes (cron-job.org).
+    2 minutes always (Dec 23 2026, George: Tier A capture).
+    The trigger fires every 2 minutes (cron-job.org); until it
+    is flipped from 5, every tick is simply due.
     """
-    return 5
+    return 2
 
 
 def _last_snapshot(now_et):
