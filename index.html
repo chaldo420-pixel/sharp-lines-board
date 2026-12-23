@@ -224,6 +224,7 @@
   .hitrate { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--accent); }
   .hitrate span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--dim); }
   .anchor-note { margin-top: 8px; font-size: 12px; color: var(--dim); line-height: 1.45; }
+  .decay-note { margin-top: 10px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 13px; font-weight: 600; line-height: 1.45; }
 
   /* --- kind tabs --- */
   .tabs { margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -577,7 +578,7 @@
       <h2>About this board</h2>
       <p>Player props &mdash; straight main O/U lines &middot; DraftKings + FanDuel. Main .5 lines near &minus;110, Over and Under, DraftKings and FanDuel side by side against the same fair price. Alt lines are NOT on this board.</p>
       <p>A prop&rsquo;s fair price is a sharp consensus anchor (Pinnacle, Novig, ProphetX, Kalshi and the other sharp books) excluding both DraftKings and FanDuel. Game lines use a Pinnacle no-vig price at the same line only.</p>
-      <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The lines worth betting are tiered by estimated hit rate and EV: <b>A ($5)</b> &mdash; 60%+ at +8% EV; <b>B ($2)</b> &mdash; 60%+ at +5% EV, or 55&ndash;60% at +8% EV; <b>C ($1)</b> &mdash; +5% EV outside the 50&ndash;55% band (Points lines need 60%+ for B and C). Before noon ET, only A lines and underdogs tier &mdash; morning prices are stale. A line tiers once, at the first refresh where it qualifies; tapping its push opens a banner with the tier, the flagged price vs now, and a Load-slip button. The board refreshes every 5 min, 8 AM until the last game tips off.</p>
+      <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The lines worth betting are tiered by estimated hit rate and EV: <b>A ($5)</b> &mdash; 60%+ at +8% EV; <b>B ($2)</b> &mdash; 60%+ at +5% EV, or 55&ndash;60% at +8% EV; <b>C ($1)</b> &mdash; +5% EV outside the 50&ndash;55% band (Points lines need 60%+ for B and C). Before noon ET, only A lines and underdogs tier &mdash; morning prices are stale. A line tiers once, at the first refresh where it qualifies; tapping its push opens a banner with the tier, the flagged price vs now, and a Load-slip button. The board refreshes every 2 min, 8 AM until the last game tips off.</p>
       <p>NHL is live on one subset (since Dec 19, 2026): Shots on Goal at 52%+ estimated hit rate with 2+ sharp books in the anchor, $2 flat, with pushes. Every other NHL line stays paper &mdash; tracked and graded, no push, no bet.</p>
       <p>NFL is a paper trial too (since Dec 18, 2026): Passing/Rushing/Receiving Yards, Receptions, and Pass Touchdowns plus game lines, tracked and graded through the Super Bowl, with no NFL pushes and no real bets. It is re-judged Feb 16, 2027.</p>
     </div>
@@ -1604,6 +1605,30 @@ function tierMeetsBar(tier, r) {
   return false;
 }
 
+// Decay label for tier/live cards (Dec 23 2026, George): a line
+// that tiered today stays in Plays after it decays, but the card
+// must say it no longer meets its bar and what it flagged at, so
+// it does not read as a live play at 0% or negative EV.
+function decayNoteHtml(r) {
+  var tier = r.tier || (r.live ? "NHL" : null);
+  if (!tier || tierMeetsBar(tier, r)) return "";
+  var f = r.tierFlagged || r.liveFlagged || {};
+  var when = "";
+  if (f.ts) {
+    var d = new Date(f.ts);
+    if (!isNaN(d)) when = " at " + d.toLocaleTimeString("en-US",
+      { hour: "numeric", minute: "2-digit" });
+  }
+  var flagged = (f.odds === undefined || f.odds === null) ? "" :
+    " Flagged " + fmtOddsSigned(f.odds) +
+    (f.ev === undefined || f.ev === null ? "" : " (" + fmtEv(Number(f.ev)) + ")") +
+    (f.book ? " on " + f.book : "") + when + ".";
+  var label = tier === "NHL" ? "NHL live" : "Tier " + tier;
+  return '<div class="decay-note">Decayed \u2014 ' + label +
+    " earlier today, now " + fmtEv(Number(r.bestEv || 0)) +
+    ", below the bar." + flagged + " Not a play at the current price.</div>";
+}
+
 function fmtOddsSigned(o) {
   if (o === null || o === undefined || isNaN(Number(o))) return "n/a";
   var n = Number(o);
@@ -1822,7 +1847,7 @@ function playCardHtml(r, featured) {
     '<div class="play-top"><div class="left"><h3>' + title + "</h3>" +
     '<div class="play-sub">' + rowSubtitle(r) + "</div></div>" + badge + "</div>" +
     flipHtml(r) +
-    grid + hit + foot + "</article>";
+    grid + hit + decayNoteHtml(r) + foot + "</article>";
 }
 
 function boardRowHtml(r, idx) {
