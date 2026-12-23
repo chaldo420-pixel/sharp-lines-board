@@ -368,6 +368,48 @@ def _log_calls(date_str, calls, note=""):
         }) + "\n")
 
 
+# 429 backoff (Dec 23 2026, George): PropLine rate-limited the
+# board at ~1:46 PM ET on a 15-game slate at 2-min cadence
+# (counted 1,189 calls vs the 4,950 stop — bulk likely debits
+# per event). Every run then failed at the refresh step and
+# retried 2 minutes later, hammering a limited key. On HTTP
+# 429 the run now logs a backoff entry in requests_log.jsonl
+# (committed each run, so it persists across runners), keeps
+# the last good board, and exits 0; later runs skip with zero
+# API calls until the backoff expires, then one probe run
+# tries again. 30 minutes: if it is the daily cap, probes cost
+# ~2 calls/hour until reset; if a rolling window, silence is
+# what lets it clear.
+BACKOFF_MINUTES = 30
+
+
+def _backoff_until():
+    """Latest 429 backoff expiry (aware datetime) or None."""
+    try:
+        with open(_log_path(), encoding="utf-8") as f:
+            lines = f.readlines()[-200:]
+    except OSError:
+        return None
+    until = None
+    for line in lines:
+        m = re.search(r"backoff_until=([0-9T:.+-]+)", line)
+        if m:
+            try:
+                until = datetime.fromisoformat(m.group(1))
+            except ValueError:
+                pass
+    return until
+
+
+def _log_backoff(date_str):
+    from datetime import timedelta
+    until = (datetime.now(ET).replace(microsecond=0)
+             + timedelta(minutes=BACKOFF_MINUTES))
+    _log_calls(date_str, 0,
+               note=f"429 rate limited; backoff_until={until.isoformat()}")
+    return until
+
+
 def _best_book(dk_ev, fd_ev):
     """(best_book, best_ev): better of the two EVs; DK wins ties."""
     dk = None if dk_ev in (None, "") else float(dk_ev)
@@ -1466,6 +1508,8 @@ def build(now_et):
             nfl_events, nfl_payloads, nfl_bulk = _fut_nfl.result()
             nfl_fetch_ok = True
         except Exception as exc:
+            if "HTTP 429" in str(exc):
+                raise
             print(f"NFL: events fetch failed ({exc}) — keeping "
                   f"previous NFL section; NBA/NHL refresh continues")
             nfl_events, nfl_payloads, nfl_bulk = [], None, True
@@ -1490,6 +1534,8 @@ def build(now_et):
                                     payloads=nhl_payloads)
         nhl_fetch_ok = True
     except Exception as exc:
+        if "HTTP 429" in str(exc):
+            raise
         print(f"NHL: odds fetch failed ({exc}) — keeping previous "
               f"NHL section; NBA refresh continues")
         nhl_raw = None
@@ -1639,7 +1685,21 @@ def main():
         return 0
     if skip_if_not_due(now_et):
         return 0
-    status, _calls = build(now_et)
+    until = _backoff_until()
+    if until is not None and now_et < until:
+        print(f"SKIPPED: PropLine 429 backoff until "
+              f"{until.strftime('%H:%M')} ET — no API calls, "
+              f"last good board kept")
+        return 0
+    try:
+        status, _calls = build(now_et)
+    except RuntimeError as exc:
+        if "HTTP 429" not in str(exc):
+            raise
+        until = _log_backoff(now_et.strftime("%Y-%m-%d"))
+        print(f"RATE_LIMITED: {exc} — backing off until "
+              f"{until.strftime('%H:%M')} ET, last good board kept")
+        return 0
     return 0 if status in ("LIVE", "BUDGET_EXCEEDED") else 3
 
 
