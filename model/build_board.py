@@ -1442,21 +1442,35 @@ def build(now_et):
     # every game's odds. A sport whose bulk fetch fails falls
     # back to the per-event path (events list + one odds call
     # per game), budget-checked exactly below.
-    nba_events, nba_payloads, nba_bulk = fetch_sport(counter)
-    nhl_events, nhl_payloads, nhl_bulk = fetch_sport(
-        counter, "hockey_nhl")
-    # NFL paper board (Dec 18 2026): rolling 8-day window so
-    # midweek props for the weekend slate are on the board (and
-    # recording) days before kickoff. 1 bulk call per refresh.
-    try:
-        nfl_events, nfl_payloads, nfl_bulk = fetch_sport(
-            counter, "football_nfl", days_ahead=NFL_WINDOW_DAYS)
-        nfl_fetch_ok = True
-    except Exception as exc:
-        print(f"NFL: events fetch failed ({exc}) — keeping "
-              f"previous NFL section; NBA/NHL refresh continues")
-        nfl_events, nfl_payloads, nfl_bulk = [], None, True
-        nfl_fetch_ok = False
+    # Parallel bulk fetches (Dec 23 2026 speedup): the three
+    # sports' payloads are independent; sequential fetches were
+    # ~10-20s of the run. Per-sport counters, summed after, so
+    # the call log stays exact. NFL failure still degrades to
+    # keeping the previous section; NBA/NHL failures propagate
+    # exactly as the sequential version did.
+    from concurrent.futures import ThreadPoolExecutor
+    _counters = {"nba": [0], "nhl": [0], "nfl": [0]}
+    with ThreadPoolExecutor(max_workers=3) as _pool:
+        _fut_nba = _pool.submit(fetch_sport, _counters["nba"])
+        _fut_nhl = _pool.submit(fetch_sport, _counters["nhl"],
+                                "hockey_nhl")
+        # NFL paper board (Dec 18 2026): rolling 8-day window so
+        # midweek props for the weekend slate are on the board
+        # (and recording) days before kickoff. 1 bulk call.
+        _fut_nfl = _pool.submit(fetch_sport, _counters["nfl"],
+                                "football_nfl",
+                                days_ahead=NFL_WINDOW_DAYS)
+        nba_events, nba_payloads, nba_bulk = _fut_nba.result()
+        nhl_events, nhl_payloads, nhl_bulk = _fut_nhl.result()
+        try:
+            nfl_events, nfl_payloads, nfl_bulk = _fut_nfl.result()
+            nfl_fetch_ok = True
+        except Exception as exc:
+            print(f"NFL: events fetch failed ({exc}) — keeping "
+                  f"previous NFL section; NBA/NHL refresh continues")
+            nfl_events, nfl_payloads, nfl_bulk = [], None, True
+            nfl_fetch_ok = False
+    counter[0] += sum(c[0] for c in _counters.values())
 
     fallback_calls = ((0 if nba_bulk else len(nba_events))
                       + (0 if nhl_bulk else len(nhl_events))
