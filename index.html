@@ -1,0 +1,2498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sharp Lines</title>
+<link rel="apple-touch-icon" sizes="180x180" href="https://raw.githubusercontent.com/chaldo420-pixel/sharp-lines-board/main/icon-180.png?v=4">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sharp Lines">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+<script>
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal) {
+    window.__osInit = 'starting';
+    try {
+      await OneSignal.init({
+        appId: "8889fd91-f7d9-49f9-be69-f983553a2c9c",
+        // No safari_web_id: OneSignal's Web SDK reference says it is for
+        // the LEGACY Safari path only and modern Safari (macOS 13+ /
+        // iOS 16.4+) uses VAPID instead. With it present, the iOS
+        // subscription was created locally (sub id existed) but never
+        // became "subscribed" server-side (dashboard stayed at 0), so
+        // pushes went to an empty audience. Removed Nov 30 ~6:08 PM.
+        serviceWorkerPath: "sharp-lines-board/OneSignalSDKWorker.js",
+        serviceWorkerParam: { scope: "/sharp-lines-board/" },
+        // Off by default, always: nobody is subscribed until they tap the
+        // toggle and Allow. autoResubscribe:false stops OneSignal silently
+        // re-subscribing a returning visitor (e.g. after clearing browser
+        // data) — the toggle is the only way on.
+        autoResubscribe: false,
+        welcomeNotification: { disable: true }
+      });
+      window.__osInit = 'done';
+    } catch (e) {
+      window.__osInit = 'error: ' + (e && e.message ? e.message : e);
+    }
+  });
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b120e;
+    --surface: #141c16;
+    --surface-2: #1a251d;
+    --text: #edf2ed;
+    --dim: #8fa393;
+    --border: #243028;
+    --accent: #fb923c;
+    --accent-dim: #7c2d12;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #eef3ee;
+      --surface: #ffffff;
+      --surface-2: #f2f7f2;
+      --text: #12211a;
+      --dim: #5c6f60;
+      --border: #d3ded3;
+      --accent: #ea580c;
+      --accent-dim: #ffedd5;
+      --warn: #b45309;
+      --bad: #b91c1c;
+    }
+  }
+  /* NHL ice-blue theme (Dec 2 2026): toggled on <body> when the
+     NHL tab is active. Only the accent changes; the rest of the
+     palette stays. #7dd3fc is light enough for the dark #0b120e
+     text used on accent backgrounds (chips, Bet buttons, active
+     tab) and reads bright as text on the dark background. */
+  body.sport-nhl {
+    --accent: #7dd3fc;
+    --accent-dim: #0c4a6e;
+  }
+  @media (prefers-color-scheme: light) {
+    body.sport-nhl {
+      --accent: #0284c7;
+      --accent-dim: #e0f2fe;
+    }
+  }
+  /* NFL green theme (Dec 18 2026, paper trial): same accent-only
+     mechanism as NHL. */
+  body.sport-nfl {
+    --accent: #4ade80;
+    --accent-dim: #14532d;
+  }
+  @media (prefers-color-scheme: light) {
+    body.sport-nfl {
+      --accent: #15803d;
+      --accent-dim: #dcfce7;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 48rem; margin: 0 auto; padding: 0 16px 40px; }
+  h1, h2, h3, .display { font-family: "Archivo", system-ui, sans-serif; }
+
+  /* --- PIN gate --- */
+  .gate-wrap { max-width: 480px; margin: 0 auto; padding: 48px 16px 0; }
+  .gate-wrap h1 { font-size: 24px; font-weight: 800; margin: 4px 0 2px; }
+  .gate-sub { color: var(--dim); font-size: 14px; margin: 0 0 16px; }
+  .gate-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .gate-card input {
+    width: 100%; font-size: 20px; letter-spacing: 6px; text-align: center;
+    padding: 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--text); font-family: inherit; min-height: 2.25rem;
+  }
+  .gate-card input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .unlock-btn {
+    display: block; width: 100%; margin-top: 12px; font-size: 17px; font-weight: 700;
+    padding: 12px; border: 0; border-radius: 10px; background: var(--accent);
+    color: #0b120e; cursor: pointer; font-family: inherit; min-height: 2.25rem;
+  }
+  .unlock-btn:disabled { opacity: .55; cursor: default; }
+  .error { color: var(--bad); text-align: center; min-height: 20px; margin: 8px 0 0; font-size: 14px; }
+
+  /* --- header / meta row --- */
+  .top-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-top: 16px; font-size: 14px; color: var(--dim); }
+  .top-row .board-title { font-weight: 700; color: var(--text); font-size: 15px; }
+  .top-row .spacer { margin-left: auto; }
+  .refresh-btn {
+    border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); padding: 6px 12px; font-size: 14px; font-weight: 600;
+    cursor: pointer; font-family: inherit; min-height: 2.25rem; white-space: nowrap;
+  }
+  .refresh-btn:disabled { opacity: .55; cursor: default; }
+  .refresh-status { font-size: 14px; color: var(--dim); margin-top: 4px; min-height: 18px; }
+  .refresh-cadence { font-size: 14px; color: var(--dim); margin-top: 2px; }
+
+
+  /* --- filter chips --- */
+  .chips-label { font-size: 12px; font-weight: 600; color: var(--dim); margin: 16px 0 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
+  }
+  .chip.active { background: var(--accent); border: 2px solid var(--accent); color: #0b120e; padding: 5px 13px; }
+
+  /* --- explainer card --- */
+  .explainer { margin-top: 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); padding: 14px; }
+  .explainer h2 { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+  .explainer p { font-size: 14px; color: var(--dim); margin: 0; line-height: 1.45; }
+
+  /* --- section headers --- */
+  .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 20px 0 0; }
+  .section-head h2 { font-size: 24px; font-weight: 800; margin: 0; }
+  .section-head h2.rest { font-size: 18px; font-weight: 700; color: var(--dim); }
+  .section-head .head-note { font-size: 14px; color: var(--dim); text-align: right; }
+  .section-head .head-note b { color: var(--text); }
+  .section-sub { font-size: 14px; color: var(--dim); margin: 4px 0 0; }
+  .empty { color: var(--dim); font-size: 14px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-top: 12px; }
+
+  /* --- PlayCards --- */
+  .plays { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .play {
+    border-radius: var(--radius); border: 1px solid var(--border);
+    background: var(--surface); padding: 14px;
+  }
+  .play.featured { background: var(--surface-2); border: 2px solid var(--accent); }
+  .play-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .play-top .left { min-width: 0; }
+  .play-top h3 { font-size: 16px; font-weight: 700; line-height: 1.25; margin: 0; }
+  .play.featured .play-top h3 { font-size: 20px; }
+  .play-sub { margin-top: 2px; font-size: 14px; color: var(--dim); }
+  .ev-wrap { flex-shrink: 0; text-align: right; }
+  .ev-badge { font-family: "Archivo", system-ui, sans-serif; font-weight: 800; line-height: 1; font-size: 20px; }
+  .play.featured .ev-badge { font-size: 34px; }
+  .ev-badge.big { font-size: 34px; }
+  .ev-badge.accent { color: var(--accent); }
+  .ev-badge.bad { color: var(--bad); }
+  .ev-badge.warn { color: var(--warn); }
+  .ev-caption { font-size: 12px; color: var(--dim); margin-top: 4px; }
+
+  /* Tier badges (Dec 19 2026): A/B/C + stake, and the NHL live
+     badge. Sits above the EV badge in the ev-wrap. */
+  .tier-badge { display: inline-block; font-family: "Archivo", system-ui, sans-serif; font-weight: 800; font-size: 13px; line-height: 1; padding: 5px 8px; border-radius: 999px; margin-bottom: 5px; border: 1px solid var(--border); color: var(--text); background: var(--bg); }
+  .tier-badge.tier-a { background: var(--accent); color: #0b120e; border-color: var(--accent); }
+  .tier-badge.tier-b { border-color: var(--accent); color: var(--accent); }
+  .tier-badge.tier-c { color: var(--dim); }
+  .tier-badge.tier-nhl { border-color: var(--accent); color: var(--accent); }
+  .row .tier-badge { font-size: 12px; }
+
+  /* Push landing banner (Dec 19 2026): tier + stake, flagged vs
+     current, Load slip, moved/gone/below-bar warnings. */
+  .tier-banner { border: 2px solid var(--accent); border-radius: 12px; padding: 14px; margin-bottom: 10px; background: var(--card, transparent); }
+  .tier-banner .tb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tier-banner .tb-tier { font-family: "Archivo", system-ui, sans-serif; font-weight: 800; font-size: 26px; line-height: 1; }
+  .tier-banner .tb-test { font-family: "Archivo", system-ui, sans-serif; font-weight: 800; font-size: 12px; padding: 4px 8px; border-radius: 999px; background: var(--warn); color: #141002; }
+  .tier-banner .tb-leg { font-size: 17px; font-weight: 700; margin-top: 8px; }
+  .tier-banner .tb-game { font-size: 13px; color: var(--dim); margin-top: 2px; }
+  .tier-banner .tb-cmp { margin-top: 10px; font-size: 14px; line-height: 1.5; }
+  .tier-banner .tb-warn { margin-top: 10px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 14px; font-weight: 600; }
+  .tier-banner .tb-slip { margin-top: 12px; }
+  .tier-banner .tb-slip a { display: inline-block; padding: 10px 16px; border-radius: 9px; background: var(--accent); color: #0b120e; font-size: 15px; font-weight: 800; text-decoration: none; }
+  .tier-banner .tb-nolink { margin-top: 12px; font-size: 13px; color: var(--dim); }
+
+  .price-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .cell { border-radius: 8px; background: var(--bg); border: 1px solid transparent; padding: 8px 4px; min-width: 0; }
+  .cell.best { border: 2px solid var(--accent); }
+  .cell .cell-label { font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell.best .cell-label { color: var(--accent); }
+  .cell .cell-odds { font-family: "Archivo", system-ui, sans-serif; font-weight: 700; font-size: 18px; margin-top: 2px; }
+  .cell .cell-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .bet-link { margin-top: 6px; }
+  .bet-link a { display: inline-block; padding: 5px 10px; border-radius: 8px; background: var(--accent); color: #0b120e; font-size: 13px; font-weight: 700; text-decoration: none; }
+
+  .hitrate { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--accent); }
+  .hitrate span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--dim); }
+  .anchor-note { margin-top: 8px; font-size: 12px; color: var(--dim); line-height: 1.45; }
+  .decay-note { margin-top: 10px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 13px; font-weight: 600; line-height: 1.45; }
+
+  /* --- kind tabs --- */
+  .tabs { margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  /* --- rest filter dropdowns (Dec 2 2026): type + game + prop kind --- */
+  .filter-row { margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .filter-row select {
+    border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 600;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    font-family: inherit; cursor: pointer; max-width: 100%;
+  }
+  /* --- sport tabs (NBA | NHL, Dec 2 2026) --- */
+  .sport-tabs { margin-top: 12px; }
+  .sport-tabs .tab { font-size: 15px; padding: 8px 18px; }
+
+  /* --- sort control (Dec 2 2026): lives in the filter row --- */
+  .sort-row { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
+  .filter-row .sort-row { margin-top: 0; }
+  .sort-row .sort-label { font-weight: 600; }
+  .sort-row .tab { font-size: 13px; padding: 5px 12px; }
+
+  /* --- settings (Dec 2 2026): notification toggles live here --- */
+  .settings-btn {
+    border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); padding: 6px 12px; font-size: 14px; font-weight: 600;
+    cursor: pointer; font-family: inherit; min-height: 2.25rem; white-space: nowrap;
+  }
+  .notify-banner {
+    display: block; margin-top: 10px; padding: 0; border: 0; background: none;
+    color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer;
+    font-family: inherit; text-align: left;
+  }
+  .settings-overlay {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 72px 16px 16px; z-index: 50; overflow-y: auto;
+  }
+  .settings-panel {
+    width: 100%; max-width: 420px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--surface); padding: 16px;
+  }
+  .settings-panel h2 { font-size: 18px; font-weight: 800; margin: 0; }
+  .settings-panel p { font-size: 14px; color: var(--dim); margin: 6px 0 0; line-height: 1.5; }
+  .settings-close {
+    float: right; border: 0; background: none; color: var(--dim);
+    font-size: 20px; cursor: pointer; font-family: inherit; line-height: 1;
+    padding: 4px 8px;
+  }
+  .settings-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-top: 14px; font-size: 15px; font-weight: 600;
+  }
+  .settings-row .sub { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+  /* Toggle switch: a button with a sliding knob. */
+  .switch {
+    flex-shrink: 0; width: 52px; height: 30px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface-2);
+    cursor: pointer; padding: 0; position: relative; font-family: inherit;
+  }
+  .switch .knob {
+    position: absolute; top: 2px; left: 2px; width: 24px; height: 24px;
+    border-radius: 50%; background: var(--dim);
+    transition: left 0.15s ease, background 0.15s ease;
+  }
+  .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+  .switch[aria-checked="true"] .knob { left: 26px; background: #0b120e; }
+  .tab {
+    border-radius: 999px; padding: 6px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); font-family: inherit;
+  }
+  .tab.active { background: var(--accent); color: #0b120e; border: 1px solid var(--border); }
+
+  /* --- BoardRows --- */
+  .rows { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .row {
+    border-radius: var(--radius); border: 1px solid var(--border);
+    background: var(--surface); padding: 12px 14px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .row .left { min-width: 0; flex: 1; }
+  .row .row-title { font-weight: 600; font-size: 15px; line-height: 1.3; }
+  .row .row-sub { font-size: 14px; color: var(--dim); margin-top: 1px; }
+  .row .row-line { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .row .row-anchor { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .row .row-hit { font-size: 12px; font-weight: 600; color: var(--accent); margin-top: 2px; }
+  .row .ev-badge { font-size: 20px; }
+
+  /* Rest rows are tappable (Dec 2 2026): tapping one opens the
+     full play card in a popup. Flagged rows stay plain. */
+  #rest .row { cursor: pointer; }
+  #rest .row:hover { border-color: var(--accent); }
+  /* The detail card sits on the panel (surface), so give it the
+     page background — the same contrast as the cards on the board. */
+  #detailBody .play { background: var(--bg); }
+
+  /* --- flagged rows --- */
+  .flagged-head { color: var(--warn); }
+  .flag-row { border-color: var(--warn); }
+  .flag-pill {
+    flex-shrink: 0; font-size: 12px; font-weight: 700; padding: 4px 8px; border-radius: 999px;
+    color: var(--warn); border: 1px solid var(--warn); white-space: nowrap;
+  }
+
+  /* --- flip marker --- */
+  .flip-pill {
+    display: inline-block; font-size: 12px; font-weight: 700; padding: 4px 8px; border-radius: 999px;
+    color: var(--warn); border: 1px solid var(--warn); margin-top: 8px;
+  }
+
+  /* --- alerts card --- */
+  .alerts-card { margin-top: 32px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); padding: 16px; }
+  .alerts-card h2 { font-size: 18px; font-weight: 800; margin: 0; }
+  .alerts-card p { font-size: 14px; color: var(--dim); margin: 6px 0 0; line-height: 1.5; }
+  .alert-controls { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+  .alert-controls label { font-size: 14px; color: var(--dim); }
+  .alert-controls input[type="number"] {
+    width: 80px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg);
+    color: var(--text); padding: 6px 8px; font-size: 14px; font-family: inherit; min-height: 2.25rem;
+  }
+  .save-btn {
+    border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 14px;
+    background: var(--accent); color: #0b120e; border: 0; cursor: pointer; font-family: inherit; min-height: 2.25rem;
+  }
+  .save-btn:disabled { opacity: .4; cursor: default; }
+  .alerts-count { font-size: 14px; color: var(--dim); margin-top: 10px; }
+  .push-btn {
+    border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 14px;
+    background: var(--accent); color: #0b120e; border: 0; cursor: pointer; font-family: inherit; min-height: 2.25rem;
+  }
+  .push-btn:disabled { opacity: .4; cursor: default; }
+  .push-status { font-size: 13px; color: var(--dim); }
+
+  .footer { font-size: 12px; color: var(--dim); margin-top: 32px; line-height: 1.5; }
+  .hidden { display: none !important; }
+
+  /* --- Parlay Lab (Dec 6 2026, experimental) --- */
+  .lab-badge {
+    flex-shrink: 0; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+    color: var(--warn); border: 1px solid var(--warn); white-space: nowrap; letter-spacing: 0.5px;
+  }
+  .lab-note { margin-top: 12px; }
+  .lab-note p { font-size: 13px; }
+  .lab-controls {
+    margin-top: 16px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+  }
+  .lab-controls label { font-size: 13px; font-weight: 600; color: var(--dim); display: block; }
+  .lab-controls select,
+  .lab-controls input[type="number"] {
+    display: block; width: 100%; margin-top: 4px; border-radius: 8px; padding: 8px 10px;
+    font-size: 15px; font-weight: 600; background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); font-family: inherit; min-height: 2.25rem;
+  }
+  .lab-find { margin-top: 16px; }
+  .lab-leg { font-size: 14px; color: var(--text); margin-top: 2px; line-height: 1.4; }
+  .lab-leg .sgp-tag { font-size: 11px; font-weight: 700; color: var(--accent); margin-left: 6px; }
+  .lab-meta { font-size: 14px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+  .lab-meta b { color: var(--text); }
+  .lab-verdict {
+    flex-shrink: 0; font-size: 13px; font-weight: 800; padding: 5px 10px; border-radius: 999px;
+    white-space: nowrap;
+  }
+  .lab-verdict.play { color: #0b120e; background: var(--accent); }
+  .lab-verdict.skip { color: var(--dim); border: 1px solid var(--border); }
+  button.lab-verdict { cursor: pointer; font-family: inherit; background: none; }
+  button.lab-verdict.play { border: none; }
+  .lab-steps { display: none; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; line-height: 1.55; color: var(--text); background: var(--surface); }
+  .lab-steps.open { display: block; }
+  .lab-steps .lab-steps-title { font-weight: 800; margin-bottom: 4px; }
+  .lab-skip-note { color: var(--dim); margin-bottom: 6px; }
+  .lab-steps ol { margin: 0; padding-left: 18px; }
+  .lab-steps li { margin-top: 2px; }
+  .lab-steps li a { color: var(--accent); }
+  .lab-nolink { color: var(--dim); font-style: italic; }
+  .lab-addall { display: inline-block; margin: 6px 0 2px; padding: 9px 14px; border-radius: 999px; background: var(--accent); color: #0b120e; font-weight: 800; font-size: 14px; text-decoration: none; }
+  .lab-addall-note { font-size: 13px; color: var(--dim); margin: 4px 0 6px; line-height: 1.45; }
+  /* Lab view: the board sections hide; the lab section shows. */
+  main.lab-active .chips-label,
+  main.lab-active #chips,
+  main.lab-active #plays,
+  main.lab-active #filterRow,
+  main.lab-active #restSection,
+  main.lab-active #flaggedSection,
+  main.lab-active #tappedPush,
+  main.lab-active .section-head { display: none !important; }
+  #labSection .section-head { display: flex !important; }
+</style>
+</head>
+<body>
+<div id="gate" class="gate-wrap">
+  <h1>Sharp Lines</h1>
+  <p class="gate-sub">Enter PIN to view the board</p>
+  <div class="gate-card">
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••••••" maxlength="32">
+    <button id="unlockBtn" class="unlock-btn">Unlock</button>
+    <p class="error" id="pinError"></p>
+  </div>
+</div>
+
+<main id="board" class="hidden">
+  <div class="top-row">
+    <span class="board-title" id="boardTitle">Tonight&rsquo;s board &mdash; NBA &middot; DraftKings + FanDuel</span>
+    <span id="snapshotLabel"></span>
+    <span id="updatedLine"></span>
+    <span class="spacer"></span>
+    <button id="refreshBtn" class="refresh-btn">&#8635; Refresh live</button>
+    <button id="settingsBtn" class="settings-btn" type="button">&#9881; Settings</button>
+    <button id="aboutBtn" class="settings-btn" type="button">About</button>
+  </div>
+  <p class="refresh-status" id="refreshStatus"></p>
+  <p class="refresh-cadence" id="refreshCadence"></p>
+  <div class="plays" id="tappedPush" style="display:none"></div>
+  <div class="tabs sport-tabs" id="sportTabs" role="tablist" aria-label="Sport"></div>
+  <button type="button" class="notify-banner" id="notifyBanner">Pick which sports you want pushes for &mdash; Settings</button>
+
+  <div class="chips-label">Filter by game</div>
+  <div class="chips" id="chips" role="group" aria-label="Filter by game"></div>
+
+  <div class="section-head">
+    <h2>+EV plays</h2>
+    <span class="head-note">best of DK / FD at <b id="thresholdNote">+2.0%</b> or better</span>
+  </div>
+  <div class="plays" id="plays"></div>
+
+  <div class="filter-row" id="filterRow">
+    <select id="typeSelect" aria-label="Filter by type">
+      <option value="all">All</option>
+      <option value="game">Game lines</option>
+      <option value="props">Props &mdash; straight main O/U</option>
+      <option value="flagged">Flagged</option>
+    </select>
+    <select id="gameSelect" aria-label="Filter by game"></select>
+    <select id="propKindSelect" aria-label="Filter by prop kind" class="hidden"></select>
+    <div class="sort-row" id="sortRow">
+      <span class="sort-label">Sort by</span>
+      <button type="button" class="tab" data-sort="ev">EV%</button>
+      <button type="button" class="tab" data-sort="hit">Hit %</button>
+    </div>
+  </div>
+
+  <div id="restSection">
+    <div class="section-head">
+      <h2 class="rest" id="restHeading">Rest of the board &mdash; DraftKings + FanDuel</h2>
+    </div>
+    <p class="section-sub hidden" id="restSub">Standard .5 lines, Over and Under &mdash; no alt lines in this list. Fair price is the sharp consensus anchor at the same line.</p>
+    <div class="rows" id="rest"></div>
+  </div>
+
+  <div id="flaggedSection">
+    <div class="section-head">
+      <h2 class="rest flagged-head" id="flaggedHeading">Flagged &mdash; line differs</h2>
+    </div>
+    <div class="rows" id="flagged"></div>
+  </div>
+
+  <div id="labSection" class="hidden">
+    <div class="section-head">
+      <h2>Parlay Lab</h2>
+      <span class="lab-badge">EXPERIMENTAL</span>
+    </div>
+    <p class="section-sub">Paper only &mdash; build parlays from today&rsquo;s board lines and see the model&rsquo;s EV before any promo. Nothing here is a bet.</p>
+    <div class="explainer lab-note">
+      <p>EV is model-estimated. Same-game legs are correlated and the model does not price that &mdash; same-direction pairs make the estimate conservative. Fair-price errors multiply across legs, so a boost is the cushion, not the edge alone. A slip with one leg per game is a regular parlay, not an SGPx: an SGPx needs two legs from the same game, and SGP-only boosts will not apply to a regular parlay. DraftKings sometimes rejects a second leg on the same player in an SGP, so the Lab never puts two legs on the same player in one slip.</p>
+    </div>
+    <div class="lab-controls">
+      <label>Sport
+        <select id="labSport">
+          <option value="nba">NBA</option>
+          <option value="nhl">NHL</option>
+          <option value="nfl">NFL (paper)</option>
+        </select>
+      </label>
+      <label>Book
+        <select id="labBook">
+          <option value="DK">DraftKings</option>
+          <option value="FD">FanDuel</option>
+        </select>
+      </label>
+      <label>Bet type
+        <select id="labMode">
+          <option value="sgpx">SGPx</option>
+          <option value="sgp">SGP</option>
+          <option value="parlay">Parlay</option>
+        </select>
+      </label>
+      <label id="labGameRow" class="hidden">Game
+        <select id="labGame">
+          <option value="best">Best game</option>
+        </select>
+      </label>
+      <label>Boost type
+        <select id="labBoostType">
+          <option value="profit">Profit boost</option>
+          <option value="nosweat">No-sweat</option>
+          <option value="none">None</option>
+        </select>
+      </label>
+      <label id="labBoostRow">Boost %
+        <input id="labBoostPct" type="number" min="0" max="100" step="5" value="30">
+      </label>
+      <label id="labBonusRow" class="hidden">Bonus-bet value %
+        <input id="labBonusPct" type="number" min="0" max="100" step="5" value="60">
+      </label>
+      <label>Number of legs
+        <select id="labLegs">
+          <option value="2">2</option>
+          <option value="3" selected>3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+        </select>
+      </label>
+      <label>Min odds
+        <input id="labMinOdds" type="number" step="5" value="100">
+      </label>
+    </div>
+    <button id="labFindBtn" class="save-btn lab-find" type="button">Find parlays</button>
+    <p class="section-sub" id="labStatus"></p>
+    <div class="plays" id="labResults"></div>
+  </div>
+
+  <p class="footer">Game lines: Pinnacle no-vig vs DraftKings / FanDuel at the same line only &mdash; a different number is a different bet. Props: consensus fair price excluding both books. Alt lines are not on this board. Fair prices from Pinnacle (game lines) and a sharp-book consensus (props). PIN is casual protection only.</p>
+  <div class="settings-overlay hidden" id="settingsOverlay">
+    <div class="settings-panel" role="dialog" aria-label="Settings">
+      <button type="button" class="settings-close" id="settingsClose" aria-label="Close settings">&times;</button>
+      <h2>Settings</h2>
+      <p>Push notifications &mdash; turn on the sports you want alerts for. Off means no pushes for that sport.</p>
+      <div class="settings-row">
+        <span>NBA notifications<span class="sub">Tiered NBA lines (A $5 &middot; B $2 &middot; C $1)</span></span>
+        <button type="button" class="switch" id="toggleNba" role="switch" aria-checked="false" aria-label="NBA notifications"><span class="knob"></span></button>
+      </div>
+      <div class="settings-row">
+        <span>NHL notifications<span class="sub">Live NHL subset ($2 &middot; Shots 52%+ &middot; 2+ sharp anchors)</span></span>
+        <button type="button" class="switch" id="toggleNhl" role="switch" aria-checked="false" aria-label="NHL notifications"><span class="knob"></span></button>
+      </div>
+      <p id="settingsStatus"></p>
+      <h2 style="margin-top:18px">Alerts</h2>
+      <p>One alert per line at or above your threshold, best book first. Prop alerts also require a sharp anchor of at least 2 books including Pinnacle, Novig, ProphetX, BetOnline, Circa, BookMaker, Kalshi, Polymarket, or Sporttrade. Chat alerts come from the watcher that reads this board.</p>
+      <div class="alert-controls">
+        <label>Alert me at EV of&nbsp; + <input id="thresholdInput" type="number" min="0" max="50" step="0.5" value="2"> %</label>
+        <button id="saveThreshold" class="save-btn" disabled>Save</button>
+      </div>
+      <div class="alert-controls" id="pushRow">
+        <button id="pushSubscribe" class="push-btn" type="button" disabled>Enable push alerts</button>
+        <span id="pushStatus" class="push-status">Checking push support…</span>
+      </div>
+      <p class="alerts-count" id="alertsCount"></p>
+    </div>
+  </div>
+  <div class="settings-overlay hidden" id="aboutOverlay">
+    <div class="settings-panel" role="dialog" aria-label="About">
+      <button type="button" class="settings-close" id="aboutClose" aria-label="Close about">&times;</button>
+      <h2>About this board</h2>
+      <p>Player props &mdash; straight main O/U lines &middot; DraftKings + FanDuel. Main .5 lines near &minus;110, Over and Under, DraftKings and FanDuel side by side against the same fair price. Alt lines are NOT on this board.</p>
+      <p>A prop&rsquo;s fair price is a sharp consensus anchor (Pinnacle, Novig, ProphetX, Kalshi and the other sharp books) excluding both DraftKings and FanDuel. Game lines use a Pinnacle no-vig price at the same line only.</p>
+      <p>+EV plays are the best of DraftKings / FanDuel at +2.0% or better. The lines worth betting are tiered by estimated hit rate and EV: <b>A ($5)</b> &mdash; 60%+ at +8% EV; <b>B ($2)</b> &mdash; 60%+ at +5% EV, or 55&ndash;60% at +8% EV; <b>C ($1)</b> &mdash; +5% EV outside the 50&ndash;55% band (Points lines need 60%+ for B and C). Before noon ET, only A lines and underdogs tier &mdash; morning prices are stale. A line tiers once, at the first refresh where it qualifies; tapping its push opens a banner with the tier, the flagged price vs now, and a Load-slip button. The board refreshes every 2 min, 8 AM until the last game tips off.</p>
+      <p>NHL is live on one subset (since Dec 19, 2026): Shots on Goal at 52%+ estimated hit rate with 2+ sharp books in the anchor, $2 flat, with pushes. Every other NHL line stays paper &mdash; tracked and graded, no push, no bet.</p>
+      <p>NFL is a paper trial too (since Dec 18, 2026): Passing/Rushing/Receiving Yards, Receptions, and Pass Touchdowns plus game lines, tracked and graded through the Super Bowl, with no NFL pushes and no real bets. It is re-judged Feb 16, 2027.</p>
+    </div>
+  </div>
+  <div class="settings-overlay hidden" id="detailOverlay">
+    <div class="settings-panel" role="dialog" aria-label="Line details">
+      <button type="button" class="settings-close" id="detailClose" aria-label="Close details">&times;</button>
+      <div id="detailBody"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// PIN is checked client-side only (SHA-256 hash). Casual protection only.
+var PIN_HASH = "27aa85d9579166a014c206c41971b23eadb20ac6a42aca4a88f7e64cf25fa6a2";
+// Board data comes straight from the repo (raw.githubusercontent), which
+// updates the instant the workflow commits a new board — GitHub Pages
+// takes ~30s to publish the same file, so reading from Pages made every
+// tapped push sit blank for ~30s. Falls back to the Pages copy if the
+// repo copy ever fails to load.
+var DATA_URL = "https://raw.githubusercontent.com/chaldo420-pixel/sharp-lines-board/main/board.json";
+var DATA_FALLBACK_URL = "./board.json";
+var REFRESH_MS = 30 * 1000; // Dec 23 2026: board refreshes every 2 min; poll at 30s so an open page never sits stale
+
+var SHARP_BOOKS = ["pinnacle", "novig", "prophetx", "betonline", "bookmaker", "circa", "kalshi", "polymarket", "sporttrade"];
+var SHORT_NAMES = {
+  "Golden State Warriors": "Warriors", "Memphis Grizzlies": "Grizzlies",
+  "Portland Trail Blazers": "Blazers", "Milwaukee Bucks": "Bucks",
+  "New York Knicks": "Knicks", "Minnesota Timberwolves": "Timberwolves",
+  "LA Clippers": "Clippers", "San Antonio Spurs": "Spurs"
+};
+var SPORT_TABS = [
+  { id: "nba", label: "NBA" },
+  { id: "nhl", label: "NHL" },
+  { id: "nfl", label: "NFL" },
+  { id: "lab", label: "Parlay Lab" }
+];
+
+// Board section per sport (Dec 18 2026, NFL paper trial): the top
+// level is NBA; "nhl" and "nfl" keys hold the same shape. NFL is
+// paper-only: tracked and graded, no pushes, no real bets.
+function sportSection(sport) {
+  if (sport === "nhl") return (data && data.nhl) || {};
+  if (sport === "nfl") return (data && data.nfl) || {};
+  return data || {};
+}
+
+var data = null;
+var activeGame = "all";
+var activeTab = "all";
+var activePropKind = "all";
+var activeRestGame = "all";
+var activeSport = "nba";
+
+// Last rendered Rest list (Dec 2 2026): the tapped Rest row is
+// looked up here by its data-rest-idx, so the popup shows the
+// exact row that was tapped. Refreshed on every render().
+var lastRest = [];
+var threshold = 2.0;
+var refreshTimer = null;
+var hasLoaded = false;
+
+// Tapped-push wait (Dec 2 2026): a push can arrive before the board
+// copy the app reads has caught up — GitHub Pages takes ~30s to
+// publish and raw.githubusercontent can lag minutes — so when the
+// board opens with ?push= and the batch isn't in recentPushes yet,
+// poll for the newer board instead of wrongly saying the push
+// rolled off. pushPollDead remembers a batch we already waited out
+// so the next auto-refresh doesn't start polling for it again.
+// Tier banners poll the same way (Dec 20 2026) when the copy
+// predates the tiering refresh and has no tier record yet; the
+// banner's Load-slip button never waits on the poll.
+var pushPollTimer = null;
+var pushPollBatchId = null;
+var pushPollDeadline = 0;
+var pushPollDead = null;
+var PUSH_POLL_MS = 5000;
+var PUSH_POLL_TIMEOUT_MS = 3 * 60 * 1000;
+
+try {
+  var saved = localStorage.getItem("sl-threshold");
+  if (saved !== null && !isNaN(Number(saved))) threshold = Number(saved);
+} catch (e) {}
+
+try {
+  var savedSport = localStorage.getItem("sl-sport");
+  if (savedSport === "nba" || savedSport === "nhl" || savedSport === "nfl") activeSport = savedSport;
+} catch (e) {}
+
+// NHL ice-blue theme (Dec 2 2026): the accent variable is the
+// whole theme, so toggling a class on <body> recolors every
+// accent use (tabs, chips, EV badges, best-book borders, Bet
+// buttons, hit rate, toggles). Called on load and in render()
+// so it follows the persisted sport tab and every tab switch.
+function applySportTheme() {
+  try {
+    document.body.classList.toggle("sport-nhl", activeSport === "nhl");
+    document.body.classList.toggle("sport-nfl", activeSport === "nfl");
+  } catch (e) {}
+}
+applySportTheme();
+
+// Sort key for the REST rows only (Dec 2 2026). Default "ev" is the
+// long-standing behavior (bestEv desc). "hit" sorts by fairProb
+// (est. hit rate) desc, nulls last, ties keep the EV% order.
+// Persists in localStorage like the sport tab. The +EV plays are
+// always sorted by EV% regardless of this key.
+var sortKey = "ev";
+try {
+  var savedSort = localStorage.getItem("sl-sort");
+  if (savedSort === "ev" || savedSort === "hit") sortKey = savedSort;
+} catch (e) {}
+
+function sortRows(list, key) {
+  var k = (key === "ev" || key === "hit") ? key : sortKey;
+  return list.slice().sort(function (a, b) {
+    if (k === "hit") {
+      var ah = (a.fairProb === null || a.fairProb === undefined) ? -Infinity : Number(a.fairProb);
+      var bh = (b.fairProb === null || b.fairProb === undefined) ? -Infinity : Number(b.fairProb);
+      if (bh !== ah) return bh - ah;
+    }
+    // Null bestEv sorts last (matches the pre-sort rest ordering).
+    var ae = (a.bestEv === null || a.bestEv === undefined) ? -Infinity : Number(a.bestEv);
+    var be = (b.bestEv === null || b.bestEv === undefined) ? -Infinity : Number(b.bestEv);
+    return be - ae;
+  });
+}
+
+function renderSortRow() {
+  var btns = document.querySelectorAll("#sortRow .tab");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.toggle("active", sortKey === btns[i].getAttribute("data-sort"));
+  }
+}
+
+// Per-sport push preferences (Dec 2 2026): two independent
+// Settings toggles (NBA, NHL), one boolean OneSignal tag each
+// ("notify_nba" / "notify_nhl" = "true"/"false"). Default = NONE:
+// both off means no pushes for either sport (opt-in per sport).
+// A small banner on the main screen ("Pick which sports you want
+// pushes for - Settings") stays visible until at least one toggle
+// is on, so nobody silently loses pushes with no way to see or
+// fix it.
+var notifyNba = false;
+var notifyNhl = false;
+function loadNotifyToggle(key) {
+  try { return localStorage.getItem(key) === "true"; } catch (e) { return false; }
+}
+notifyNba = loadNotifyToggle("sl-notify-nba");
+notifyNhl = loadNotifyToggle("sl-notify-nhl");
+// One-time migration from the three-way picker (live ~10 min on
+// Dec 2): map the old sl-notify-sport choice onto the toggles.
+try {
+  var oldChoice = localStorage.getItem("sl-notify-sport");
+  if (oldChoice !== null
+      && localStorage.getItem("sl-notify-nba") === null
+      && localStorage.getItem("sl-notify-nhl") === null) {
+    notifyNba = (oldChoice === "nba" || oldChoice === "both");
+    notifyNhl = (oldChoice === "nhl" || oldChoice === "both");
+    try {
+      localStorage.setItem("sl-notify-nba", String(notifyNba));
+      localStorage.setItem("sl-notify-nhl", String(notifyNhl));
+    } catch (e2) {}
+  }
+  localStorage.removeItem("sl-notify-sport");
+} catch (e) {}
+
+function renderNotifyToggles() {
+  var nbaBtn = $("toggleNba");
+  var nhlBtn = $("toggleNhl");
+  if (nbaBtn) nbaBtn.setAttribute("aria-checked", String(notifyNba));
+  if (nhlBtn) nhlBtn.setAttribute("aria-checked", String(notifyNhl));
+  var banner = $("notifyBanner");
+  if (banner) {
+    // Show the prompt only while BOTH toggles are off.
+    banner.style.display = (notifyNba || notifyNhl) ? "none" : "";
+  }
+  var status = $("settingsStatus");
+  if (status) {
+    if (notifyNba && notifyNhl) status.textContent = "You'll get pushes for NBA and NHL.";
+    else if (notifyNba) status.textContent = "You'll get pushes for NBA only.";
+    else if (notifyNhl) status.textContent = "You'll get pushes for NHL only.";
+    else status.textContent = "Both off - you won't get any pushes until you turn one on.";
+  }
+}
+
+function applyNotifyTags() {
+  // OneSignal v16: set each sport's boolean tag to mirror its
+  // toggle ("true"/"false"). Queued on OneSignalDeferred so it
+  // runs once the SDK is ready; harmless to re-apply (idempotent).
+  // Also removes the stale "sport" tag from the short-lived
+  // three-way picker. If the user has no OneSignal id yet (never
+  // subscribed), the calls are no-ops and the stored toggles are
+  // re-applied after they opt in (see the push toggle's showOn
+  // path) and on every page load.
+  try {
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(function (OneSignal) {
+      try {
+        if (OneSignal && OneSignal.User) {
+          if (OneSignal.User.addTag) {
+            OneSignal.User.addTag("notify_nba", notifyNba ? "true" : "false");
+            OneSignal.User.addTag("notify_nhl", notifyNhl ? "true" : "false");
+          }
+          if (OneSignal.User.removeTag) {
+            OneSignal.User.removeTag("sport");
+          }
+        }
+      } catch (e) { /* tags apply on next load / after opt-in */ }
+    });
+  } catch (e) {}
+}
+
+function setNotifyToggle(sport, on) {
+  if (sport === "nba") notifyNba = !!on;
+  else if (sport === "nhl") notifyNhl = !!on;
+  else return;
+  try {
+    localStorage.setItem("sl-notify-" + sport, String(!!on));
+  } catch (e) {}
+  renderNotifyToggles();
+  applyNotifyTags();
+}
+
+function openSettings() {
+  var ov = $("settingsOverlay");
+  if (ov) ov.classList.remove("hidden");
+}
+
+function closeSettings() {
+  var ov = $("settingsOverlay");
+  if (ov) ov.classList.add("hidden");
+}
+
+function openAbout() {
+  var ov = $("aboutOverlay");
+  if (ov) ov.classList.remove("hidden");
+}
+
+function closeAbout() {
+  var ov = $("aboutOverlay");
+  if (ov) ov.classList.add("hidden");
+}
+
+// Rest-row detail popup (Dec 2 2026): renders the same big play
+// card as the +EV plays section, for whatever Rest row was tapped
+// — including negative-EV rows, which show their own EV.
+function openDetail(r) {
+  var body = $("detailBody");
+  if (body) body.innerHTML = playCardHtml(r, false);
+  var ov = $("detailOverlay");
+  if (ov) ov.classList.remove("hidden");
+}
+
+function closeDetail() {
+  var ov = $("detailOverlay");
+  if (ov) ov.classList.add("hidden");
+}
+
+(function () {
+  var sortBtns = document.querySelectorAll("#sortRow .tab");
+  for (var i = 0; i < sortBtns.length; i++) {
+    sortBtns[i].addEventListener("click", function () {
+      var v = this.getAttribute("data-sort");
+      if (v !== "ev" && v !== "hit") return;
+      sortKey = v;
+      try { localStorage.setItem("sl-sort", v); } catch (e) {}
+      renderSortRow();
+      render();
+    });
+  }
+  renderSortRow();
+  var nbaBtn = $("toggleNba");
+  if (nbaBtn) nbaBtn.addEventListener("click", function () { setNotifyToggle("nba", !notifyNba); });
+  var nhlBtn = $("toggleNhl");
+  if (nhlBtn) nhlBtn.addEventListener("click", function () { setNotifyToggle("nhl", !notifyNhl); });
+  var settingsBtn = $("settingsBtn");
+  if (settingsBtn) settingsBtn.addEventListener("click", function () {
+    var ov = $("settingsOverlay");
+    if (ov && ov.classList.contains("hidden")) openSettings(); else closeSettings();
+  });
+  var closeBtn = $("settingsClose");
+  if (closeBtn) closeBtn.addEventListener("click", closeSettings);
+  var overlay = $("settingsOverlay");
+  if (overlay) overlay.addEventListener("click", function (e) {
+    if (e.target === overlay) closeSettings();
+  });
+  var aboutBtn = $("aboutBtn");
+  if (aboutBtn) aboutBtn.addEventListener("click", function () {
+    var ov = $("aboutOverlay");
+    if (ov && ov.classList.contains("hidden")) openAbout(); else closeAbout();
+  });
+  var aboutCloseBtn = $("aboutClose");
+  if (aboutCloseBtn) aboutCloseBtn.addEventListener("click", closeAbout);
+  var aboutOverlay = $("aboutOverlay");
+  if (aboutOverlay) aboutOverlay.addEventListener("click", function (e) {
+    if (e.target === aboutOverlay) closeAbout();
+  });
+  // Rest rows are tappable: one delegated listener on #rest finds
+  // the closest row carrying data-rest-idx and opens its full
+  // play card. Flagged rows live in #flagged, not #rest, so they
+  // stay non-clickable. The Bet links inside the popup are plain
+  // anchors — the backdrop handler only closes on a click whose
+  // target is the overlay itself, so they still open.
+  var restEl = $("rest");
+  if (restEl) restEl.addEventListener("click", function (e) {
+    var t = e.target;
+    while (t && t !== restEl) {
+      if (t.getAttribute && t.getAttribute("data-rest-idx") !== null) {
+        var row = lastRest[Number(t.getAttribute("data-rest-idx"))];
+        if (row) openDetail(row);
+        return;
+      }
+      t = t.parentNode;
+    }
+  });
+  var detailCloseBtn = $("detailClose");
+  if (detailCloseBtn) detailCloseBtn.addEventListener("click", closeDetail);
+  var detailOverlay = $("detailOverlay");
+  if (detailOverlay) detailOverlay.addEventListener("click", function (e) {
+    if (e.target === detailOverlay) closeDetail();
+  });
+  var banner = $("notifyBanner");
+  if (banner) banner.addEventListener("click", openSettings);
+  // Parlay Lab controls (Dec 6 2026): Find runs the lab against
+  // the loaded board; the boost-type select shows only the inputs
+  // that apply to it; the sport select recolors the lab accent.
+  var labFindBtn = $("labFindBtn");
+  if (labFindBtn) labFindBtn.addEventListener("click", runLab);
+  // PLAY and SKIP are both real buttons: tapping either expands the
+  // "How to place this" steps for that result (George, Dec 12 2026 —
+  // SKIP keeps its label but stays placeable). One delegated listener
+  // on #labResults, same pattern as the Rest rows.
+  var labResultsEl = $("labResults");
+  if (labResultsEl) labResultsEl.addEventListener("click", function (e) {
+    var t = e.target;
+    while (t && t !== labResultsEl) {
+      if (t.getAttribute && t.getAttribute("data-lab-steps")) {
+        var steps = document.getElementById(t.getAttribute("data-lab-steps"));
+        if (steps) {
+          var open = steps.classList.toggle("open");
+          t.textContent = open ? "CLOSE" : (t.getAttribute("data-lab-label") || "PLAY");
+          t.setAttribute("aria-expanded", open ? "true" : "false");
+        }
+        return;
+      }
+      t = t.parentNode;
+    }
+  });
+  var labBoostType = $("labBoostType");
+  if (labBoostType) labBoostType.addEventListener("change", renderLabVisibility);
+  var labModeSel = $("labMode");
+  if (labModeSel) labModeSel.addEventListener("change", renderLabVisibility);
+  var labSportSel = $("labSport");
+  if (labSportSel) labSportSel.addEventListener("change", applyLabTheme);
+  if (labSportSel) labSportSel.addEventListener("change", renderLabVisibility);
+  renderLabVisibility();
+  renderNotifyToggles();
+  // Re-apply the stored tags on load (covers a fresh subscription
+  // and tags lost when the home-screen app was re-added).
+  applyNotifyTags();
+})();
+
+// --- Parlay Lab (Dec 6 2026, experimental) ---
+// Client-side port of parlay_builder.py: the same math, run in the
+// browser against the board data already loaded in `data`
+// (NBA: data.rows, NHL: data.nhl.rows). Nothing here places a bet,
+// touches the model, or changes pushes — it only recommends when
+// the promo-adjusted EV is positive (raw EV when boost type is
+// None), and everything else is paper.
+function applyLabTheme() {
+  // The lab has its own sport selector, so the accent follows it
+  // while the lab tab is active (NBA orange / NHL ice-blue).
+  try {
+    var sel = $("labSport");
+    document.body.classList.toggle("sport-nhl", !!sel && sel.value === "nhl");
+    document.body.classList.toggle("sport-nfl", !!sel && sel.value === "nfl");
+  } catch (e) {}
+}
+function renderLabVisibility() {
+  // Bonus-bet value only applies to No-sweat; boost % only to a
+  // profit boost. The other row hides so the inputs can't be
+  // misread as applying to the wrong boost type.
+  var bt = $("labBoostType");
+  var type = bt ? bt.value : "profit";
+  var boostRow = $("labBoostRow");
+  var bonusRow = $("labBonusRow");
+  if (boostRow) boostRow.classList.toggle("hidden", type !== "profit");
+  if (bonusRow) bonusRow.classList.toggle("hidden", type !== "nosweat");
+  // The game picker only applies to a pure SGP (all legs in one game).
+  var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var gameRow = $("labGameRow");
+  if (gameRow) gameRow.classList.toggle("hidden", mode !== "sgp");
+  if (mode === "sgp") labPopulateGames($("labSport") ? $("labSport").value : "nba");
+  // Leg-count picker follows the mode: a plain Parlay can be 2-6 legs,
+  // SGPx/SGP need at least 3 (a pair plus a single, or a 3-leg SGP for
+  // the boost tokens). Rebuild the options so 2 is never offered there.
+  labLegOptions();
+}
+// Leg-count options for the current bet type (see renderLabVisibility).
+function labLegOptions() {
+  var sel = $("labLegs");
+  if (!sel) return;
+  var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var min = (mode === "parlay") ? 2 : 3;
+  var cur = parseInt(sel.value, 10) || 3;
+  if (cur < min) cur = min;
+  if (cur > 6) cur = 6;
+  var html = "";
+  for (var n = min; n <= 6; n++) html += '<option value="' + n + '">' + n + "</option>";
+  sel.innerHTML = html;
+  sel.value = String(cur);
+}
+// Games for the SGP picker, from the loaded board (current sport).
+// "Best game" leaves the choice to the EV ranking.
+function labPopulateGames(sport) {
+  var sel = $("labGame");
+  if (!sel || !data) return;
+  var sec = sportSection(sport);
+  var rows = sec.rows || [];
+  var seen = {}, games = [];
+  rows.forEach(function (r) {
+    if (r.game && !seen[r.game]) { seen[r.game] = true; games.push(r.game); }
+  });
+  var cur = sel.value || "best";
+  var html = '<option value="best">Best game</option>';
+  games.forEach(function (g) {
+    html += '<option value="' + g.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '">' + shortGame(g) + "</option>";
+  });
+  sel.innerHTML = html;
+  sel.value = (cur === "best" || seen[cur]) ? cur : "best";
+}
+function labImplied(odds) {
+  var n = Number(odds);
+  if (n < 0) return -n / (-n + 100);
+  return 100 / (n + 100);
+}
+function labToDec(odds) {
+  var n = Number(odds);
+  if (n > 0) return 1 + n / 100;
+  return 1 + 100 / Math.abs(n);
+}
+function labDecToAm(dec) {
+  if (dec >= 2) return Math.round((dec - 1) * 100);
+  return Math.round(-100 / (dec - 1));
+}
+function labLegs(rows, book) {
+  var key = book === "DK" ? "dk" : "fd";
+  var legs = [];
+  rows.forEach(function (r) {
+    if (r.kind !== "prop") return;
+    var fp = r.fairProb, odds = r[key];
+    if (fp === null || fp === undefined || odds === null || odds === undefined) return;
+    fp = Number(fp); odds = Number(odds);
+    if (isNaN(fp) || isNaN(odds) || fp <= 0.05 || fp >= 0.95) return;
+    legs.push({
+      game: r.game, player: r.player, market: r.market, side: r.side,
+      line: r.line, book: book, odds: odds, fairProb: fp,
+      edge: fp - labImplied(odds),
+      link: r[book === "DK" ? "dkLink" : "fdLink"] || null
+    });
+  });
+  legs.sort(function (a, b) { return b.edge - a.edge; });
+  return legs;
+}
+function labLineId(l) { return l.game + "|" + l.player + "|" + l.market + "|" + l.line; }
+function labPickParlay(pool, n) {
+  var picked = [], games = {}, used = {};
+  for (var i = 0; i < pool.length && picked.length < n; i++) {
+    var leg = pool[i];
+    var id = labLineId(leg);
+    if (games[leg.game] || used[id]) continue;
+    picked.push(leg);
+    games[leg.game] = true;
+    used[id] = true;
+  }
+  return picked.length === n ? picked : [];
+}
+function labPickSgpx(pool, n) {
+  // Best same-game pair (the SGP) + best singles from other games.
+  // Pair ranking is the sum of the two legs' edges; same-direction
+  // pairs get a small tiebreak because their joint fair prob is
+  // understated by the independence product (conservative).
+  if (n < 3) return { legs: [], sgpGame: null };
+  var byGame = {};
+  pool.forEach(function (l) { (byGame[l.game] = byGame[l.game] || []).push(l); });
+  var bestPair = null, bestScore = null;
+  Object.keys(byGame).forEach(function (game) {
+    var legs = byGame[game];
+    for (var i = 0; i < legs.length; i++) {
+      for (var j = i + 1; j < legs.length; j++) {
+        var a = legs[i], b = legs[j];
+        // DK/FD allow one leg per player in an SGP — a second leg on
+        // the same player is rejected as "cannot be parlayed"
+        // (George, Dec 7 2026: Jalen Green Assists + Threes in one SGP).
+        if (a.player === b.player) continue;
+        if (labLineId(a) === labLineId(b)) continue;
+        var score = a.edge + b.edge + (a.side === b.side ? 0.005 : 0);
+        if (bestScore === null || score > bestScore) { bestScore = score; bestPair = [a, b]; }
+      }
+    }
+  });
+  if (!bestPair) return { legs: [], sgpGame: null };
+  var sgpGame = bestPair[0].game;
+  var picked = bestPair.slice();
+  var used = {}, players = {};
+  picked.forEach(function (l) { used[labLineId(l)] = true; players[l.player] = true; });
+  for (var k = 0; k < pool.length && picked.length < n; k++) {
+    var leg = pool[k];
+    // Fill legs may form a second same-game group (DK prices SGPx as
+    // the product of its SGP components — verified Dec 11 2026 on
+    // three placed slips), but never a second leg on a player already
+    // in the slip: DK rejected Green Assists+Threes Dec 7 2026 while
+    // accepting Stenberg Points+SOG Dec 11, so the same-player rule
+    // is unclear and a rejection at placement costs the line.
+    if (leg.game === sgpGame || used[labLineId(leg)] || players[leg.player]) continue;
+    picked.push(leg);
+    used[labLineId(leg)] = true;
+    players[leg.player] = true;
+  }
+  return picked.length === n ? { legs: picked, sgpGame: sgpGame } : { legs: [], sgpGame: null };
+}
+function labPickSgp(pool, game, n) {
+  // Pure same-game parlay: every leg in one game, distinct lines.
+  // One leg per player: DK/FD reject a second leg on the same player
+  // in an SGP as "cannot be parlayed" (George, Dec 7 2026).
+  // The independence product understates the joint fair prob for
+  // same-direction legs and overstates it for opposing ones, so the
+  // EV here is the roughest of the three bet types.
+  var picked = [], used = {}, players = {};
+  for (var i = 0; i < pool.length && picked.length < n; i++) {
+    var leg = pool[i];
+    if (leg.game !== game) continue;
+    var id = labLineId(leg);
+    if (used[id] || players[leg.player]) continue;
+    picked.push(leg);
+    used[id] = true;
+    players[leg.player] = true;
+  }
+  return picked.length === n ? picked : [];
+}
+// DK/FD discount same-game slips below the product of the singles:
+// the book prices in the correlation between same-game legs. First
+// measured Dec 8 2026 on one 3-leg DK SGP (factor 0.9385, shipped as
+// 0.94). Re-measured Dec 13 2026 across placed slips Dec 6-12:
+// median factor 0.910 over 38 trimmed single-group SGPs (regular
+// parlays measured 0.9994, i.e. no discount). Haircut tightened
+// 0.94 -> 0.91 at the Dec 13 review.
+// The discount applies PER same-game group: DK prices an SGPx as the
+// product of its SGP components, each already discounted (verified
+// Dec 11 2026 — three placed SGPx slips matched single x component
+// products exactly: +2858, +4081, +404). So a slip with two
+// same-game groups is multiplied by the haircut twice. Regular
+// cross-game parlays are NOT discounted (books multiply singles
+// across games).
+// FanDuel split Dec 19 2026 (George approved): the Dec 13 sample
+// was DK-heavy; a Dec 19 split test measured FD factors 0.895 and
+// 0.825 on two 3-leg groups (mean 0.86), multiplying to the
+// combined SGP+ factor. FD haircut is 0.86, DK stays 0.91;
+// realized FD factors from placed slips are logged at video
+// logging and revisited at the Jan 8 2027 review.
+var LAB_SGP_HAIRCUT = { DK: 0.91, FD: 0.86 };
+function labSgpComponents(legs) {
+  var counts = {}, n = 0;
+  legs.forEach(function (l) { counts[l.game] = (counts[l.game] || 0) + 1; });
+  Object.keys(counts).forEach(function (g) { if (counts[g] >= 2) n++; });
+  return n;
+}
+function labEv(legs, boost, nosweat, mode, sgpGame, book) {
+  var fair = 1, dec = 1;
+  legs.forEach(function (l) { fair *= l.fairProb; dec *= labToDec(l.odds); });
+  var comps = labSgpComponents(legs);
+  if (comps > 0) dec *= Math.pow(LAB_SGP_HAIRCUT[book] || 0.91, comps);
+  var raw = fair * dec - 1;
+  var winProfit = (dec - 1) * (1 + (boost || 0));
+  var loss = (nosweat === null || nosweat === undefined) ? 1 : (1 - nosweat);
+  var promo = fair * winProfit - (1 - fair) * loss;
+  return { fairProb: fair, decimal: dec, american: labDecToAm(dec), rawEv: raw, promoEv: promo };
+}
+function labLegHtml(l, isSgp) {
+  var line = (l.line !== null && l.line !== undefined) ? " " + l.line : "";
+  return '<div class="lab-leg">' + shortGame(l.game) + " \u2014 " + l.player + " " +
+    l.market + " " + l.side + line + " @ " + fmtAmerican(l.odds) +
+    " \u00b7 fair " + fairProbPct(l.fairProb) +
+    (isSgp ? '<span class="sgp-tag">SGP</span>' : "") + "</div>";
+}
+function labStepLeg(l) {
+  var line = (l.line !== null && l.line !== undefined) ? " " + l.line : "";
+  var text = shortGame(l.game) + " \u2014 " + l.player + " " + l.market + " " + l.side + line + " @ " + fmtAmerican(l.odds);
+  return l.link ? '<a href="' + labAttrEsc(l.link) + '" target="_blank" rel="noopener">' + text + "</a>"
+    : text + ' <span class="lab-nolink">(no link \u2014 add manually)</span>';
+}
+function labAttrEsc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+// DraftKings deep links carry one selection in ?outcomes=<encoded id>.
+// Verified Dec 6 2026 (George, live): several values joined with commas
+// add every leg to the slip in one tap, across games too — and DK labels
+// the slip SGPx when it contains an SGP. Extract the RAW outcomes value
+// (not URL-decoded) so the %23 stays encoded.
+function labDkOutcomes(link) {
+  if (!link) return null;
+  var q = String(link).split("?")[1] || "";
+  var m = q.match(/(?:^|&)outcomes=([^&]*)/);
+  return m ? m[1] : null;
+}
+function labCombinedDkUrl(legs) {
+  if (!legs || !legs.length) return null;
+  var base = String(legs[0].link || "").split("?")[0];
+  if (!base) return null;
+  var outs = [];
+  for (var i = 0; i < legs.length; i++) {
+    var o = labDkOutcomes(legs[i].link);
+    if (!o) return null;
+    outs.push(o);
+  }
+  return base + "?outcomes=" + outs.join(",");
+}
+// FanDuel deep links carry one selection as
+// ?marketId=<id>&selectionId=<id>. The combined form joins legs as
+// marketId[]=/selectionId[]= array pairs. Verified Dec 18 2026
+// (George, live): a cross-game 2-leg link in this format loaded
+// both legs on the slip in one tap. (Dec 6 2026 tested plain
+// repeated pairs and comma-separated values — both rejected with
+// "Selection not added"; the [] array form was not among them.)
+// Joining per-leg fdLinks this way reproduces PropLine's
+// /bet-links/parlay output byte-for-byte.
+function labFdIds(link) {
+  if (!link) return null;
+  var q = String(link).split("?")[1] || "";
+  var m = q.match(/(?:^|&)marketId=([^&]*)/);
+  var s = q.match(/(?:^|&)selectionId=([^&]*)/);
+  return (m && s) ? { marketId: m[1], selectionId: s[1] } : null;
+}
+function labCombinedFdUrl(legs) {
+  if (!legs || !legs.length) return null;
+  var base = String(legs[0].link || "").split("?")[0];
+  if (!base) return null;
+  var pairs = [];
+  for (var i = 0; i < legs.length; i++) {
+    var ids = labFdIds(legs[i].link);
+    if (!ids) return null;
+    pairs.push("marketId[]=" + ids.marketId + "&selectionId[]=" + ids.selectionId);
+  }
+  return base + "?" + pairs.join("&");
+}
+function labStepsHtml(res, cfg) {
+  var bookName = cfg.book === "DK" ? "DraftKings" : "FanDuel";
+  var boostStep;
+  if (cfg.btype === "profit") {
+    boostStep = "Apply your <b>" + Math.round(cfg.boostPct * 100) + "% profit boost</b> token in Rewards before placing.";
+  } else if (cfg.btype === "nosweat") {
+    boostStep = "Apply your <b>no-sweat</b> token in Rewards before placing.";
+  } else {
+    boostStep = "No boost attached \u2014 the edge here is the raw EV, so keep the stake small.";
+  }
+  var steps = "";
+  if (cfg.mode === "sgp") {
+    steps += "<li>Open <b>" + shortGame(res.sgpGame) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + res.legs.map(labStepLeg).join("; ") + ".</li>";
+    steps += "<li>Your slip should read <b>SGP</b> \u2014 if it reads Parlay, the SGP toggle was off when you added the legs. Clear it and start over.</li>";
+  } else if (cfg.mode === "sgpx") {
+    // Legs grouped by game: each game with 2+ legs is its own SGP
+    // component on the slip (an SGPx can hold two), so the toggle
+    // step repeats per group.
+    var byGame = {}, order = [];
+    res.legs.forEach(function (l) {
+      if (!byGame[l.game]) { byGame[l.game] = []; order.push(l.game); }
+      byGame[l.game].push(l);
+    });
+    order.forEach(function (g) {
+      var gl = byGame[g];
+      if (gl.length >= 2) {
+        steps += "<li>Open <b>" + shortGame(g) + "</b> in the " + bookName + " app, turn the <b>SGP toggle ON</b>, and add: " + gl.map(labStepLeg).join("; ") + ".</li>";
+      } else {
+        steps += "<li>Add: " + gl.map(labStepLeg).join("; ") + ".</li>";
+      }
+    });
+    steps += "<li>Your slip should read <b>SGPx</b> \u2014 if it reads Parlay, the SGP toggle was off when you added the same-game legs. Clear it and start over.</li>";
+  } else {
+    steps += "<li>Add each leg from its game in the " + bookName + " app: " + res.legs.map(labStepLeg).join("; ") + ".</li>";
+    steps += "<li>Your slip should read <b>Parlay</b>.</li>";
+  }
+  steps += "<li>" + boostStep + "</li>";
+  steps += "<li>Stake small \u2014 the token's max is shown on the token itself. Odds move fast: if a leg's price changed, re-run Find parlays.</li>";
+  var addAll = "";
+  if (cfg.book === "DK") {
+    var combined = labCombinedDkUrl(res.legs);
+    if (combined) {
+      addAll = '<a class="lab-addall" href="' + labAttrEsc(combined) + '" target="_blank" rel="noopener">Add all ' + res.legs.length + ' legs to DraftKings slip</a>' +
+        '<div class="lab-addall-note">One tap adds every leg \u2014 verified Dec 6. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay") + ', then apply your boost token.</div>';
+    }
+  } else {
+    var fdCombined = labCombinedFdUrl(res.legs);
+    if (fdCombined) {
+      addAll = '<a class="lab-addall" href="' + labAttrEsc(fdCombined) + '" target="_blank" rel="noopener">Add all ' + res.legs.length + ' legs to FanDuel slip</a>' +
+        '<div class="lab-addall-note">One tap loads every leg \u2014 verified Dec 19 (a 6-leg multi-game slip loaded as SGP+); FanDuel labels same-game slips SGP and multi-game slips SGP+ on its own. Check the slip reads ' + (cfg.mode === "sgpx" ? "SGP+" : cfg.mode === "sgp" ? "SGP" : "Parlay") + ', then apply your boost token.</div>';
+    } else {
+      addAll = '<div class="lab-addall-note">A leg here has no FanDuel link yet \u2014 tap each leg below to add it (add link-less legs manually).</div>';
+    }
+  }
+  var skipNote = (res.score !== undefined && res.score <= 0)
+    ? '<div class="lab-skip-note">Below the +EV bar at current prices \u2014 steps shown so you can place it anyway.</div>'
+    : "";
+  return '<div class="lab-steps" id="labSteps-' + res.idx + '"><div class="lab-steps-title">How to place this</div>' + skipNote + addAll + '<ol>' + steps + "</ol></div>";
+}
+function labResultHtml(res, cfg) {
+  var ev = res.ev;
+  var score = res.score;
+  var play = score > 0;
+  var verdict = play
+    ? '<button type="button" class="lab-verdict play" data-lab-steps="labSteps-' + res.idx + '" data-lab-label="PLAY" aria-expanded="false">PLAY</button>'
+    : '<button type="button" class="lab-verdict skip" data-lab-steps="labSteps-' + res.idx + '" data-lab-label="SKIP" aria-expanded="false">SKIP</button>';
+  var gameCounts = {};
+  res.legs.forEach(function (l) { gameCounts[l.game] = (gameCounts[l.game] || 0) + 1; });
+  var legsHtml = res.legs.map(function (l) {
+    return labLegHtml(l, gameCounts[l.game] >= 2);
+  }).join("");
+  var modeLabel = cfg.mode === "sgpx" ? "SGPx" : cfg.mode === "sgp" ? "SGP" : "Parlay";
+  var promoLabel = cfg.btype === "none" ? null :
+    cfg.btype === "profit" ? "promo EV (" + Math.round(cfg.boostPct * 100) + "% boost)" :
+    "promo EV (no-sweat, bonus worth " + Math.round(cfg.bonusPct * 100) + "%)";
+  var evLine = "Raw EV <b>" + fmtPct(ev.rawEv * 100) + "</b> per $1" +
+    (promoLabel ? " \u00b7 " + promoLabel + " <b>" + fmtPct(ev.promoEv * 100) + "</b> per $1" : "");
+  return '<article class="play"><div class="play-top"><div class="left"><h3>' +
+    res.n + "-leg " + modeLabel + " @ " + cfg.book +
+    (cfg.mode === "sgp" && res.sgpGame ? " \u2014 " + shortGame(res.sgpGame) : "") + "</h3>" +
+    legsHtml + "</div>" + verdict + "</div>" +
+    '<div class="lab-meta">Combined fair <b>' + fairProbPct(ev.fairProb) + "</b> \u00b7 book odds <b>" +
+    fmtAmerican(ev.american) + "</b> (dec " + ev.decimal.toFixed(2) + ")<br>" +
+    evLine +
+    (cfg.mode === "sgpx" ? "<br>SGPx EV is approximate: same-game legs are correlated. Book odds include a per-group discount (DraftKings ~9%, FanDuel ~14%, measured Dec 13-19)." : "") +
+    (cfg.mode === "sgp" ? "<br>SGP EV is approximate: every leg is in the same game, so the legs are correlated. Book odds include a same-game discount (DraftKings ~9%, FanDuel ~14%, measured Dec 13-19)." : "") +
+    "</div>" + labStepsHtml(res, cfg) + "</article>";
+}
+// Build ONE candidate of size n from a pool (null when the pool can't
+// fill it). Reused for the base slip and for its alternates.
+function labBuildSingle(pool, mode, gamePick, n) {
+  if (mode === "sgpx") {
+    var r = labPickSgpx(pool, n);
+    return r.legs.length === n ? { legs: r.legs, sgpGame: r.sgpGame } : null;
+  }
+  if (mode === "sgp") {
+    var p = labPickSgp(pool, gamePick, n);
+    return p.length === n ? { legs: p, sgpGame: gamePick } : null;
+  }
+  var q = labPickParlay(pool, n);
+  return q.length === n ? { legs: q, sgpGame: null } : null;
+}
+function runLab() {
+  var status = $("labStatus");
+  var out = $("labResults");
+  if (!data) {
+    if (status) status.textContent = "Board hasn't loaded yet — try again in a moment.";
+    return;
+  }
+  var sport = $("labSport") ? $("labSport").value : "nba";
+  var book = $("labBook") ? $("labBook").value : "DK";
+  var mode = $("labMode") ? $("labMode").value : "sgpx";
+  var gamePick = $("labGame") ? $("labGame").value : "best";
+  var btype = $("labBoostType") ? $("labBoostType").value : "profit";
+  var boostPct = Math.min(100, Math.max(0, Number($("labBoostPct").value) || 0)) / 100;
+  var bonusPct = Math.min(100, Math.max(0, Number($("labBonusPct").value) || 0)) / 100;
+  // Exact leg count from the dropdown — the Lab builds only this size,
+  // no "best across sizes" ranking.
+  var nLegs = parseInt($("labLegs").value, 10) || 3;
+  var minN = (mode === "sgpx" || mode === "sgp") ? 3 : 2;
+  nLegs = Math.min(6, Math.max(minN, nLegs));
+  var minOdds = Number($("labMinOdds").value);
+  if (isNaN(minOdds)) minOdds = 100;
+  var sec = sportSection(sport);
+  var rows = sec.rows || [];
+  var pool = labLegs(rows, book);
+  var boost = (btype === "profit") ? boostPct : 0;
+  var nosweat = (btype === "nosweat") ? bonusPct : null;
+  var results = [];
+  var counts = [nLegs];
+  counts.forEach(function (n) {
+    if (mode === "sgp" && (!gamePick || gamePick === "best")) {
+      // Best game: one candidate per game; the sort below ranks them.
+      var games = {};
+      pool.forEach(function (l) { games[l.game] = true; });
+      Object.keys(games).forEach(function (g) {
+        var cand = labPickSgp(pool, g, n);
+        if (!cand.length) return;
+        var cev = labEv(cand, boost, nosweat, "sgp", g, book);
+        if (cev.american < minOdds) return;
+        var cscore = (btype === "none") ? cev.rawEv : cev.promoEv;
+        results.push({ n: n, legs: cand, sgpGame: g, ev: cev, score: cscore });
+      });
+      return;
+    }
+    var base = labBuildSingle(pool, mode, gamePick, n);
+    if (!base) return;
+    // Alternates: rebuild once with each base leg excluded, so the Lab
+    // shows up to 4 distinct slips of the requested size instead of one.
+    // Each alternate swaps exactly one leg for the next-best unused leg.
+    var cands = [base];
+    base.legs.forEach(function (leg) {
+      var sub = pool.filter(function (l) { return labLineId(l) !== labLineId(leg); });
+      var alt = labBuildSingle(sub, mode, gamePick, n);
+      if (alt) cands.push(alt);
+    });
+    cands.forEach(function (c) {
+      var ev = labEv(c.legs, boost, nosweat, mode, c.sgpGame, book);
+      if (ev.american < minOdds) return; // min total odds
+      var score = (btype === "none") ? ev.rawEv : ev.promoEv;
+      results.push({ n: n, legs: c.legs, sgpGame: c.sgpGame, ev: ev, score: score });
+    });
+  });
+  // Dedup identical leg sets (two exclusions can rebuild the same slip),
+  // then rank by promo EV and show the top 4.
+  var seenKeys = {};
+  results = results.filter(function (r) {
+    var k = r.legs.map(labLineId).sort().join("|");
+    if (seenKeys[k]) return false;
+    seenKeys[k] = true;
+    return true;
+  });
+  results.sort(function (a, b) { return b.score - a.score; });
+  var cfg = { sport: sport, book: book, mode: mode, btype: btype, boostPct: boostPct, bonusPct: bonusPct };
+  if (status) {
+    var snap = "";
+    try { snap = String(sec.snapshotAt || data.snapshotAt || "").slice(11, 16); } catch (e) {}
+    status.textContent = "Built from the " + (snap ? snap + " ET" : "latest") + " snapshot \u00b7 " +
+      pool.length + " " + book + " prop legs priced \u00b7 " + results.length + " candidate" +
+      (results.length === 1 ? "" : "s") + " meet the min odds.";
+  }
+  if (out) {
+    // SGP "best game" can produce one candidate per game; show the top 4.
+    var shown = results.slice(0, 4);
+    out.innerHTML = shown.length
+      ? shown.map(function (r, i) { r.idx = i; return labResultHtml(r, cfg); }).join("")
+      : '<div class="empty">No parlay meets these settings right now \u2014 try fewer legs, a lower min odds, or a different book / bet type.</div>';
+  }
+}
+
+function $(id) { return document.getElementById(id); }
+
+async function sha256Hex(text) {
+  var buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map(function (b) {
+    return b.toString(16).padStart(2, "0");
+  }).join("");
+}
+
+function shortTeam(name) {
+  var n = String(name || "").trim();
+  if (SHORT_NAMES[n]) return SHORT_NAMES[n];
+  var w = n.split(/\s+/);
+  return w[w.length - 1];
+}
+
+function shortGame(game) {
+  var parts = String(game || "").split(" @ ");
+  if (parts.length !== 2) return game;
+  return shortTeam(parts[0]) + " @ " + shortTeam(parts[1]);
+}
+
+function capFirst(s) {
+  s = String(s || "");
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+function fmtAmerican(v) {
+  if (v === null || v === undefined || isNaN(Number(v))) return "\u2014";
+  var n = Number(v);
+  return (n > 0 ? "+" : "") + Math.round(n);
+}
+
+function fmtPct(v) {
+  if (v === null || v === undefined || isNaN(Number(v))) return null;
+  var n = Number(v);
+  return (n > 0 ? "+" : "") + n.toFixed(1) + "%";
+}
+
+function fmtEv(v) {
+  var p = fmtPct(v);
+  return p === null ? null : p + " EV";
+}
+
+function impliedPct(odds) {
+  if (odds === null || odds === undefined || isNaN(Number(odds))) return null;
+  var n = Number(odds);
+  if (n < 0) return (-n / (-n + 100)) * 100;
+  return (100 / (n + 100)) * 100;
+}
+
+// Fair American odds derived from the model's fair probability.
+function fairAmerican(p) {
+  if (p === null || p === undefined || isNaN(Number(p))) return null;
+  var f = Number(p);
+  if (f <= 0 || f >= 1) return null;
+  if (f >= 0.5) return Math.round(-(f / (1 - f)) * 100);
+  return Math.round(((1 - f) / f) * 100);
+}
+
+function fairProbPct(p) {
+  if (p === null || p === undefined || isNaN(Number(p))) return null;
+  return (Number(p) * 100).toFixed(1) + "%";
+}
+
+function rowTitle(r) {
+  if (r.kind === "game") return r.side;
+  var line = (r.line !== null && r.line !== undefined) ? " " + r.line : "";
+  return r.player + " \u2014 " + r.market + " " + r.side + line;
+}
+
+function rowSubtitle(r) {
+  if (r.kind === "game") return shortGame(r.game) + " \u00b7 " + capFirst(r.market);
+  return shortGame(r.game) + " \u00b7 Player prop \u2014 straight main O/U | " + r.market +
+    " \u00b7 Best: " + (r.bestBook || "\u2014");
+}
+
+function isThinAnchor(r) {
+  // Thin = the alert rests on ONE sharp book plus a filler that
+  // does not set the price (Nov 20 2026, George). A 2-sharp
+  // anchor is a real two-source consensus, not thin. Derived
+  // from the full anchor list, which the watcher still gates on.
+  if (r.kind !== "prop") return false;
+  var a = r.anchor || [];
+  if (a.length !== 2) return false;
+  var sharps = 0;
+  a.forEach(function (b) {
+    if (SHARP_BOOKS.indexOf(String(b).toLowerCase()) !== -1) sharps++;
+  });
+  return sharps === 1;
+}
+
+function anchorLabel(r) {
+  if (r.kind === "game") return "Pinnacle (no-vig)";
+  // List every sharp book in the anchor (Nov 20 2026, George):
+  // consensus depth is the signal — a 4-sharp anchor reads
+  // stronger than a 1-sharp thin one. Soft fillers are never
+  // listed. When the anchor has no sharp book at all (soft-only
+  // or single-book), fall back to the price-setting books
+  // (anchorDisplay) so the row still names its anchor.
+  var sharps = (r.anchor || []).filter(function (b) {
+    return SHARP_BOOKS.indexOf(String(b).toLowerCase()) !== -1;
+  });
+  var a = sharps.length ? sharps
+    : ((r.anchorDisplay && r.anchorDisplay.length) ? r.anchorDisplay : (r.anchor || []));
+  if (!a.length || a[0] === "none") return "None \u2014 no consensus anchor";
+  var label = a.join(", ");
+  if (isThinAnchor(r)) label += " \u00b7 thin";
+  return label;
+}
+
+function flipHtml(r) {
+  // Flip marker (Nov 21 2026, George): the opposite side of
+  // this line already flagged earlier today. Older snapshots
+  // have no flip field — undefined means no marker.
+  if (!r.flip || !r.flipSide) return "";
+  return '<div class="flip-pill">\u2194 FLIPPED \u2014 ' + r.flipSide +
+    " flagged earlier today \u2014 check if you placed the other side.</div>";
+}
+
+function evBadgeHtml(ev, big) {
+  if (ev === null || ev === undefined || isNaN(Number(ev))) {
+    return '<div class="ev-badge warn' + (big ? " big" : "") + '">NO EV</div>';
+  }
+  var n = Number(ev);
+  var cls = n >= 2 ? "accent" : (n >= 0 ? "" : "bad");
+  return '<div class="ev-badge ' + cls + (big ? " big" : "") + '">' + fmtPct(n) + "</div>";
+}
+
+// Tier badge (Dec 19 2026): NBA A/B/C with stake, NHL live
+// subset badge. Rows without tier/live fields (older boards,
+// paper lines) show nothing.
+function tierBadgeHtml(r) {
+  if (r.tier) {
+    return '<div><span class="tier-badge tier-' + String(r.tier).toLowerCase() + '">' +
+      r.tier + "</span></div>";
+  }
+  if (r.live) {
+    return '<div><span class="tier-badge tier-nhl">NHL</span></div>';
+  }
+  return "";
+}
+
+function fmtLineKeyLine(line) {
+  if (line === null || line === undefined) return "";
+  var n = Number(line);
+  if (isNaN(n)) return String(line);
+  return (n % 1 === 0) ? String(Math.round(n)) : String(n);
+}
+
+function rowLineKey(r) {
+  return [r.gameDate, r.game, r.player || "", r.market, r.side,
+          fmtLineKeyLine(r.line)].join("|");
+}
+
+function parseLineKey(key) {
+  var parts = String(key).split("|");
+  return {
+    gameDate: parts[0] || "", game: parts[1] || "",
+    player: parts[2] || "", market: parts[3] || "",
+    side: parts[4] || "", line: parts[5] || ""
+  };
+}
+
+function sharpCount(r) {
+  var n = 0;
+  (r.anchor || []).forEach(function (b) {
+    if (SHARP_BOOKS.indexOf(String(b).toLowerCase()) !== -1) n++;
+  });
+  return n;
+}
+
+// Tier bar check for the landing banner's below-bar warning
+// (Dec 19 2026). Mirrors build_board.tier_for_row's bars
+// without the morning gate: the question is whether the line
+// still meets its tier's bar at current values.
+function tierMeetsBar(tier, r) {
+  var fp = Number(r.fairProb), ev = Number(r.bestEv);
+  if (isNaN(fp) || isNaN(ev)) return false;
+  var pointsBelow60 = r.market === "Points" && fp < 0.60;
+  if (tier === "A") return fp >= 0.60 && ev >= 8;
+  if (tier === "B") {
+    return ((fp >= 0.60 && ev >= 5) || (fp >= 0.55 && fp < 0.60 && ev >= 8)) && !pointsBelow60;
+  }
+  if (tier === "C") return ev >= 5 && !(fp >= 0.50 && fp < 0.55) && !pointsBelow60;
+  if (tier === "NHL") return r.market === "Shots on Goal" && fp >= 0.52 && sharpCount(r) >= 2;
+  return false;
+}
+
+// Decay label for tier/live cards (Dec 23 2026, George): a line
+// that tiered today stays in Plays after it decays, but the card
+// must say it no longer meets its bar and what it flagged at, so
+// it does not read as a live play at 0% or negative EV.
+function decayNoteHtml(r) {
+  var tier = r.tier || (r.live ? "NHL" : null);
+  if (!tier || tierMeetsBar(tier, r)) return "";
+  var f = r.tierFlagged || r.liveFlagged || {};
+  var when = "";
+  if (f.ts) {
+    var d = new Date(f.ts);
+    if (!isNaN(d)) when = " at " + d.toLocaleTimeString("en-US",
+      { hour: "numeric", minute: "2-digit" });
+  }
+  var flagged = (f.odds === undefined || f.odds === null) ? "" :
+    " Flagged " + fmtOddsSigned(f.odds) +
+    (f.ev === undefined || f.ev === null ? "" : " (" + fmtEv(Number(f.ev)) + ")") +
+    (f.book ? " on " + f.book : "") + when + ".";
+  var label = tier === "NHL" ? "NHL live" : "Tier " + tier;
+  return '<div class="decay-note">Decayed \u2014 ' + label +
+    " earlier today, now " + fmtEv(Number(r.bestEv || 0)) +
+    ", below the bar." + flagged + " Not a play at the current price.</div>";
+}
+
+function fmtOddsSigned(o) {
+  if (o === null || o === undefined || isNaN(Number(o))) return "n/a";
+  var n = Number(o);
+  return (n > 0 ? "+" : "") + n;
+}
+
+// Landing banner for a tier/live push (?push=<lineKey>,
+// Dec 19 2026): the push title vanishes once tapped, so the
+// banner restates tier + stake, shows flagged vs current
+// values, offers the Load-slip button, and warns when the
+// number moved, the line is gone, or EV fell below the bar.
+function pushBannerHtml(key, params) {
+  var sport = params.get("sport") === "nhl" ? "nhl" : "nba";
+  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var rows = sec.rows || [];
+  var state = (sport === "nhl" ? sec.liveToday : data.tiersToday) || {};
+  var parsed = parseLineKey(key);
+  var row = null, movedTo = null;
+  rows.forEach(function (r) {
+    if (rowLineKey(r) === key) row = r;
+  });
+  if (!row) {
+    rows.forEach(function (r) {
+      var p = parseLineKey(rowLineKey(r));
+      if (p.gameDate === parsed.gameDate && p.game === parsed.game &&
+          p.player === parsed.player && p.market === parsed.market &&
+          p.side === parsed.side && p.line !== parsed.line) movedTo = r;
+    });
+  }
+  // Tier record: live row first, then the carried state, then
+  // URL params (the one-off test push against a pre-tier board).
+  var tier = null, stake = null, flagged = null;
+  if (row && (row.tierFlagged || row.liveFlagged)) {
+    flagged = row.tierFlagged || row.liveFlagged;
+    tier = row.tier || "NHL";
+    stake = row.stake;
+  } else if (state[key]) {
+    flagged = state[key];
+    tier = state[key].tier || "NHL";
+    stake = state[key].stake;
+  }
+  if (!tier && params.get("tier")) {
+    tier = params.get("tier");
+    stake = params.get("stake");
+    flagged = {
+      odds: params.get("odds"), ev: params.get("ev"),
+      fp: params.get("fp"), book: params.get("book"),
+      betLink: params.get("link"), ts: null
+    };
+  }
+  var isTest = params.get("test") === "1";
+  var desc = parsed.player
+    ? (parsed.player + " " + parsed.market + " " + parsed.side + " " + parsed.line)
+    : parsed.side;
+  var head = tier
+    ? (tier === "NHL" ? "NHL" : tier)
+    : "Sharp Lines";
+  var html = '<div class="tier-banner"><div class="tb-head">' +
+    '<span class="tb-tier">' + head + "</span>" +
+    (isTest ? '<span class="tb-test">TEST PUSH</span>' : "") + "</div>";
+  html += '<div class="tb-leg">' + desc + "</div>" +
+    '<div class="tb-game">' + parsed.game + "</div>";
+  if (flagged) {
+    html += '<div class="tb-cmp">Flagged at <b>' + fmtOddsSigned(flagged.odds) +
+      "</b> (" + (flagged.book || "\u2014") + ") \u00b7 " +
+      (flagged.fp === null || flagged.fp === undefined ? "\u2014" : Math.round(Number(flagged.fp) * 100) + "%") +
+      " \u00b7 " + fmtEv(Number(flagged.ev || 0));
+    if (row) {
+      var curOdds = (flagged.book === "DraftKings") ? row.dk
+        : (flagged.book === "FanDuel") ? row.fd
+        : (row.bestBook === "DraftKings" ? row.dk : row.fd);
+      html += "<br>Now <b>" + fmtOddsSigned(curOdds) + "</b> (" +
+        (flagged.book || row.bestBook || "\u2014") + ") \u00b7 " +
+        Math.round(Number(row.fairProb || 0) * 100) + "% \u00b7 " +
+        fmtEv(Number(row.bestEv || 0));
+    }
+    html += "</div>";
+  }
+  if (!flagged && !movedTo) {
+    // Tier record not in the loaded board copy yet (Dec 20 2026:
+    // the push fires on the fresh build, the page can still hold
+    // the previous refresh — Barrett Threes rendered with no tier
+    // or odds). The Load-slip button below renders immediately
+    // either way; the bet never waits on the details. While the
+    // catch-up poll runs, say so; once it has waited out, show
+    // the row's current values instead of stale flagged ones.
+    if (row && pushPollDead === key) {
+      var curBook2 = row.bestBook;
+      var curOdds2 = curBook2 === "DraftKings" ? row.dk : row.fd;
+      var curEv = Number(row.bestEv || 0);
+      html += '<div class="tb-cmp">Now <b>' + fmtOddsSigned(curOdds2) +
+        "</b> (" + (curBook2 || "\u2014") + ") \u00b7 " +
+        Math.round(Number(row.fairProb || 0) * 100) + "% \u00b7 " +
+        (curEv >= 0 ? "+" : "") + curEv.toFixed(1) + "% EV</div>";
+    } else if (pushPollDead !== key) {
+      html += '<div class="tb-cmp">Confirming tier details&hellip; the slip below is ready now.</div>';
+    }
+  }
+  if (!row && movedTo) {
+    html += '<div class="tb-warn">The line number moved &mdash; it is now ' +
+      movedTo.side + " " + fmtLineKeyLine(movedTo.line) +
+      " (flagged at " + parsed.line + "). A moved number is a different bet &mdash; check the current line before betting.</div>";
+  } else if (!row && (flagged || pushPollDead === key)) {
+    // Only call the line gone once the board copy is current
+    // enough to know — during the catch-up poll the row may
+    // simply not have arrived yet.
+    html += '<div class="tb-warn">This line is no longer on the board &mdash; it may have moved, or the game has tipped off.</div>';
+  } else if (tier && !tierMeetsBar(tier, row)) {
+    html += '<div class="tb-warn">Heads up: this line no longer meets the ' +
+      (tier === "NHL" ? "NHL live" : "Tier " + tier) + " bar &mdash; now " +
+      fmtEv(Number(row.bestEv || 0)) + " at " +
+      Math.round(Number(row.fairProb || 0) * 100) + "%.</div>";
+  }
+  var link = null, linkBook = null;
+  if (row) {
+    var book = (flagged && flagged.book) || row.bestBook;
+    link = book === "DraftKings" ? row.dkLink : row.fdLink;
+    linkBook = book;
+    if (!link) {
+      link = row.bestBook === "DraftKings" ? row.dkLink : row.fdLink;
+      linkBook = row.bestBook;
+    }
+  }
+  if (!link && flagged && flagged.betLink) {
+    link = flagged.betLink;
+    linkBook = flagged.book;
+  }
+  if (link && /^https:\/\/(sportsbook\.draftkings\.com|[^/]*\.fanduel\.com)\//.test(link)) {
+    html += '<div class="tb-slip"><a href="' + link + '" target="_blank" rel="noopener">Load slip on ' +
+      (linkBook || "book") + " \u2197</a></div>";
+  } else {
+    html += '<div class="tb-nolink">No bet link on the board for this line right now.</div>';
+  }
+  html += "</div>";
+  return html;
+}
+
+// True when the loaded board copy already carries this push's
+// tier record (row stamp, carried tiersToday/liveToday state, or
+// test-push URL params). False means the copy predates the
+// tiering refresh — render() polls for a newer board while the
+// banner's Load-slip button stays live (Dec 20 2026).
+function bannerTierKnown(key, params) {
+  if (params && params.get("tier")) return true;
+  var sport = params && params.get("sport") === "nhl" ? "nhl" : "nba";
+  var sec = sport === "nhl" ? (data.nhl || {}) : data;
+  var state = (sport === "nhl" ? sec.liveToday : data.tiersToday) || {};
+  if (state[key]) return true;
+  var rows = sec.rows || [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rowLineKey(rows[i]) === key) {
+      return !!(rows[i].tierFlagged || rows[i].liveFlagged);
+    }
+  }
+  return false;
+}
+
+function bookCellHtml(book, odds, ev, isBest, link) {
+  var label = book + (isBest ? " \u2605 best" : "");
+  var sub;
+  if (odds === null || odds === undefined) {
+    sub = "no price \u00b7 EV \u2014";
+  } else {
+    var imp = impliedPct(odds);
+    sub = (imp === null ? "\u2014" : imp.toFixed(1) + "% implied") + " \u00b7 EV " +
+      (ev === null || ev === undefined ? "\u2014" : fmtPct(ev));
+  }
+  var bet = link ? '<div class="bet-link"><a href="' + link +
+    '" target="_blank" rel="noopener">Bet on ' + book + " \u2197</a></div>" : "";
+  return '<div class="cell' + (isBest ? " best" : "") + '">' +
+    '<div class="cell-label">' + label + "</div>" +
+    '<div class="cell-odds">' + fmtAmerican(odds) + "</div>" +
+    '<div class="cell-sub">' + sub + "</div>" + bet + "</div>";
+}
+
+function fairCellHtml(r) {
+  var label = r.kind === "game" ? "Pinnacle fair" : "Fair (consensus)";
+  var fa = fairAmerican(r.fairProb);
+  var sub = r.fairProb === null || r.fairProb === undefined ? "\u2014" : fairProbPct(r.fairProb) + " true";
+  return '<div class="cell">' +
+    '<div class="cell-label">' + label + "</div>" +
+    '<div class="cell-odds">' + fmtAmerican(fa) + "</div>" +
+    '<div class="cell-sub">' + sub + "</div></div>";
+}
+
+// Hit rate shows whenever a fair price exists — including negative-EV
+// rows (Dec 2 2026, George: "show the hit rate for all bets even
+// the negative ev ones"). Only a missing fairProb hides it.
+function hitRateHtml(r) {
+  if (r.fairProb === null || r.fairProb === undefined) return "";
+  return '<div class="hitrate">Est. hit rate ' + fairProbPct(r.fairProb) + "</div>";
+}
+
+function playCardHtml(r, featured) {
+  var title = rowTitle(r);
+  var badge = '<div class="ev-wrap">' + tierBadgeHtml(r) + evBadgeHtml(r.bestEv, featured) +
+    '<div class="ev-caption">best EV \u00b7 ' + (r.bestBook || "\u2014") + "</div></div>";
+  var grid = '<div class="price-grid">' +
+    bookCellHtml("DraftKings", r.dk, r.dkEv, r.bestBook === "DraftKings", r.dkLink) +
+    bookCellHtml("FanDuel", r.fd, r.fdEv, r.bestBook === "FanDuel", r.fdLink) +
+    fairCellHtml(r) + "</div>";
+  var hit = hitRateHtml(r);
+  if (hit && r.kind === "prop") {
+    hit = '<div class="hitrate">Est. hit rate ' + fairProbPct(r.fairProb) +
+      '<span>\u2014 model\u2019s fair probability for this line</span></div>';
+  }
+  var foot = "";
+  if (r.tier && !isSharpAnchored(r)) {
+    foot = '<div class="anchor-note">Tiered earlier today, but the anchor has since degraded (' +
+      anchorLabel(r) + ") \u2014 the market may have been pulled or moved at the book. Check the slip price before betting.</div>";
+  } else if (r.kind === "prop") {
+    foot = '<div class="anchor-note">Straight main O/U line \u2014 fair price is the consensus anchor (' +
+      anchorLabel(r) + ") at the same line, excluding both DraftKings and FanDuel.</div>";
+  }
+  return '<article class="play' + (featured ? " featured" : "") + '">' +
+    '<div class="play-top"><div class="left"><h3>' + title + "</h3>" +
+    '<div class="play-sub">' + rowSubtitle(r) + "</div></div>" + badge + "</div>" +
+    flipHtml(r) +
+    grid + hit + decayNoteHtml(r) + foot + "</article>";
+}
+
+function boardRowHtml(r, idx) {
+  function seg(book, odds, ev) {
+    if (odds === null || odds === undefined) return book + " \u2014";
+    var e = (ev === null || ev === undefined) ? "\u2014" : fmtPct(ev);
+    return book + " " + fmtAmerican(odds) + " (" + e + ")";
+  }
+  var line = seg("DK", r.dk, r.dkEv) + " \u00b7 " + seg("FD", r.fd, r.fdEv) +
+    " \u00b7 Fair " + fmtAmerican(fairAmerican(r.fairProb)) +
+    " \u00b7 Best: " + (r.bestBook || "\u2014");
+  var anchor = '<div class="row-anchor">Anchor: ' + anchorLabel(r) +
+    (r.kind === "prop" && r.anchor && r.anchor[0] !== "none" ? " \u2014 consensus fair price, excludes DraftKings &amp; FanDuel" : "") + "</div>";
+  var hit = "";
+  if (r.fairProb !== null && r.fairProb !== undefined) {
+    hit = '<div class="row-hit">Est. hit rate ' + fairProbPct(r.fairProb) + "</div>";
+  }
+  var dataIdx = (idx === undefined || idx === null) ? "" : ' data-rest-idx="' + idx + '"';
+  return '<article class="row"' + dataIdx + '><div class="left"><div class="row-title">' + rowTitle(r) + "</div>" +
+    '<div class="row-sub">' + rowSubtitle(r) + "</div>" +
+    '<div class="row-line">' + line + "</div>" + anchor + flipHtml(r) + hit + "</div>" +
+    '<div class="ev-wrap">' + tierBadgeHtml(r) + evBadgeHtml(r.bestEv, false) + "</div></article>";
+}
+
+function flaggedRowHtml(r) {
+  return '<article class="row flag-row"><div class="left"><div class="row-title">' + rowTitle(r) + "</div>" +
+    '<div class="row-sub">' + shortGame(r.game) + " \u00b7 DraftKings line differs from Pinnacle \u2014 not compared, a different number is a different bet.</div>" +
+    '<div class="row-anchor">Anchor: ' + anchorLabel(r) + "</div></div>" +
+    '<span class="flag-pill">LINE DIFFERS</span></article>';
+}
+
+function isComparable(r) { return r.flag !== "line-differs"; }
+
+function isSharpAnchored(r) {
+  if (r.kind === "game") return true; // Pinnacle-anchored
+  var a = r.anchor || [];
+  if (a.length < 2) return false;
+  return a.some(function (b) { return SHARP_BOOKS.indexOf(String(b).toLowerCase()) !== -1; });
+}
+
+function render() {
+  if (!data) return;
+  applySportTheme();
+  // Sport section (Dec 2 2026, NHL board): the top level is NBA;
+  // the "nhl" key holds the same shape for hockey. NBA is the
+  // default view; the tabs below switch the section shown.
+  var sec = sportSection(activeSport);
+  var rows = sec.rows || [];
+  if (sec.thresholdPct !== null && sec.thresholdPct !== undefined && !isNaN(Number(sec.thresholdPct))) {
+    // default threshold comes from the snapshot unless the user saved their own
+    try {
+      if (localStorage.getItem("sl-threshold") === null) threshold = Number(sec.thresholdPct);
+    } catch (e) { threshold = Number(sec.thresholdPct); }
+  }
+
+  // refresh cadence line under the header: how often the board
+  // refreshes and when it stops (last tip-off today, never past 11 PM)
+  var cadence = $("refreshCadence");
+  if (cadence) {
+    var tip = null;
+    try { if (sec.lastTipoff) tip = new Date(sec.lastTipoff); } catch (e) { tip = null; }
+    var note;
+    if (tip && !isNaN(tip.getTime())) {
+      var th = tip.getHours(), tm = tip.getMinutes();
+      var tap = th >= 12 ? "PM" : "AM";
+      var th12 = th % 12; if (th12 === 0) th12 = 12;
+      note = " (today: " + th12 + ":" + (tm < 10 ? "0" : "") + tm + " " + tap + " ET)";
+    } else {
+      note = " (never past 11 PM ET)";
+    }
+    cadence.textContent = activeSport === "nfl"
+      ? "Paper trial — lines tracked and graded, no pushes, no real bets. Board refreshes every 5 min, 8 AM–11 PM ET."
+      : "Board refreshes every 5 min, 8 AM until the last game tips off" + note;
+  }
+
+  // sport tabs (NBA | NHL): switch the section the board shows.
+  // The tapped-push card below is NBA-only (pushes are NBA-only),
+  // so it always reads the top-level recentPushes.
+  var sportTabs = $("sportTabs");
+  if (sportTabs) {
+    sportTabs.innerHTML = "";
+    SPORT_TABS.forEach(function (t) {
+      var b = document.createElement("button");
+      b.className = "tab" + (activeSport === t.id ? " active" : "");
+      b.textContent = t.label;
+      b.setAttribute("role", "tab");
+      b.addEventListener("click", function () {
+        if (activeSport === t.id) return;
+        activeSport = t.id;
+        if (t.id !== "lab") {
+          // Lab is a view, not a sport: it never becomes the
+          // persisted sport and never resets the board filters.
+          activeGame = "all"; // games differ per sport
+          activeRestGame = "all"; // games differ per sport
+          activePropKind = "all"; // markets differ per sport
+          try { localStorage.setItem("sl-sport", activeSport); } catch (e) {}
+        }
+        render();
+      });
+      sportTabs.appendChild(b);
+    });
+  }
+  var boardTitle = $("boardTitle");
+  if (boardTitle) {
+    boardTitle.textContent = activeSport === "nhl"
+      ? "Tonight\u2019s board \u2014 NHL \u00b7 DraftKings + FanDuel"
+      : activeSport === "nfl"
+      ? "This week\u2019s board \u2014 NFL (paper trial) \u00b7 DraftKings + FanDuel"
+      : "Tonight\u2019s board \u2014 NBA \u00b7 DraftKings + FanDuel";
+  }
+
+  // Parlay Lab tab (Dec 6 2026, experimental): the board sections
+  // hide behind the lab-active class on <main> (see the CSS) and
+  // the lab reads the same loaded board data. Nothing below runs
+  // in lab mode, so a 5-min auto-refresh never wipes lab results.
+  var mainEl = document.querySelector("main");
+  var labSec = $("labSection");
+  if (activeSport === "lab") {
+    if (mainEl) mainEl.classList.add("lab-active");
+    if (labSec) labSec.classList.remove("hidden");
+    if (boardTitle) boardTitle.textContent = "Parlay Lab \u2014 experimental \u00b7 DraftKings + FanDuel";
+    applyLabTheme();
+    renderLabVisibility();
+    return;
+  }
+  if (mainEl) mainEl.classList.remove("lab-active");
+  if (labSec) labSec.classList.add("hidden");
+
+  // tapped push (?push=...): a lineKey (contains "|") opens the
+  // tier landing banner (Dec 19 2026); a legacy batch id shows
+  // exactly the lines from the notification that was tapped, so
+  // they don't vanish with it — board.json carries the batch in
+  // recentPushes (written by send_push_alerts.py).
+  var tapped = $("tappedPush");
+  if (tapped) {
+    var pushParams = null;
+    try { pushParams = new URLSearchParams(window.location.search); } catch (e) { pushParams = null; }
+    var batchId = pushParams ? pushParams.get("push") : null;
+    if (!batchId) {
+      tapped.innerHTML = "";
+      tapped.style.display = "none";
+      stopPushPoll();
+      pushPollDead = null;
+    } else if (batchId.indexOf("|") !== -1) {
+      tapped.style.display = "";
+      // Tier banner (Dec 20 2026): the push fires on the fresh
+      // build but this page can still hold the previous refresh,
+      // whose copy has no tier record yet — the banner then
+      // rendered without tier or odds (Barrett Threes, Dec 20).
+      // Poll for the newer board like the batch path does; the
+      // banner and its Load-slip button render immediately
+      // either way, and the details fill in when the record
+      // lands. A record still missing after the poll waits out
+      // (pushPollDead) stays on the fallback — no re-polling.
+      if (bannerTierKnown(batchId, pushParams)) {
+        stopPushPoll();
+        pushPollDead = null;
+      } else if (pushPollDead !== batchId) {
+        startPushPoll(batchId);
+      }
+      tapped.innerHTML = pushBannerHtml(batchId, pushParams);
+    } else {
+      tapped.style.display = "";
+      var batches = data.recentPushes || [];
+      var batch = null;
+      for (var i = 0; i < batches.length; i++) { if (batches[i].id === batchId) { batch = batches[i]; break; } }
+      if (batch) {
+        stopPushPoll();
+        pushPollDead = null;
+        var html = '<div class="section-head"><h2 class="rest">This push &mdash; ' + batch.time + ' ET</h2></div>';
+        batch.alerts.forEach(function (a) {
+          var desc = a.kind === "prop" ? (a.player + " " + a.market + " " + a.side + " " + a.line) : a.side;
+          var bookShort = a.book === "DraftKings" ? "DK" : (a.book === "FanDuel" ? "FD" : (a.book || ""));
+          var odds = (a.odds === null || a.odds === undefined) ? "n/a" : ((a.odds > 0 ? "+" : "") + a.odds);
+          var sub = bookShort + " " + odds + " &middot; Est. hit rate " + fairProbPct(a.fairProb) + (a.crossed ? " &middot; crossed into slice" : "");
+          var bet = a.betLink ? '<div class="bet-link"><a href="' + a.betLink + '" target="_blank" rel="noopener">Bet on ' + (a.book || "book") + " \u2197</a></div>" : "";
+          html += '<article class="play"><div class="play-top"><div class="left"><h3>' + a.game + " &mdash; " + desc + "</h3>" +
+            '<div class="play-sub">' + sub + "</div>" + bet + "</div>" +
+            '<div class="ev-wrap">' +
+            (a.tier ? '<div><span class="tier-badge tier-' + String(a.tier).toLowerCase() + '">' + a.tier + "</span></div>" : "") +
+            evBadgeHtml(a.bestEv, false) +
+            '<div class="ev-caption">best EV &middot; ' + bookShort + "</div></div></div>" +
+            (a.flip ? '<div class="flip-pill">' + a.flip + "</div>" : "") + "</article>";
+        });
+        tapped.innerHTML = html;
+      } else if (pushCaughtUp(batchId) || pushPollDead === batchId) {
+        // The board has moved past this push's refresh (or we already
+        // waited ~3 min) and the batch still isn't there — it
+        // genuinely rolled off.
+        stopPushPoll();
+        tapped.innerHTML = '<div class="empty">That push has rolled off the board &mdash; it was from an earlier refresh.</div>';
+      } else {
+        // Board is still behind the push — wait for it to catch up.
+        tapped.innerHTML = '<div class="empty">Getting the latest board — the lines from this push are on their way…</div>';
+        startPushPoll(batchId);
+      }
+    }
+  }
+
+  // game chips
+  var games = [];
+  rows.forEach(function (r) { if (games.indexOf(r.game) === -1) games.push(r.game); });
+  if (activeGame !== "all" && games.indexOf(activeGame) === -1) activeGame = "all";
+  var chips = $("chips");
+  chips.innerHTML = "";
+  function chip(label, value) {
+    var b = document.createElement("button");
+    b.className = "chip" + (activeGame === value ? " active" : "");
+    b.textContent = label;
+    b.addEventListener("click", function () { activeGame = value; render(); });
+    chips.appendChild(b);
+  }
+  chip("All games", "all");
+  games.forEach(function (g) { chip(shortGame(g), g); });
+
+  // Plays and Rest have INDEPENDENT game filters (Dec 2 2026):
+  // the top chips (activeGame) filter the +EV plays and the alerts
+  // count; the Rest dropdown (activeRestGame) filters Rest and the
+  // flagged view. Neither touches the other — no scrolling to the
+  // top to filter Rest, and no compounding. Both lists are built
+  // from ALL rows first, so they stay disjoint under either filter.
+  var comparable = rows.filter(isComparable);
+  var flaggedAll = rows.filter(function (r) { return r.flag === "line-differs"; });
+  var playsAll = sortRows(comparable.filter(function (r) {
+    // A line that tiered today stays in Plays even if its anchor
+    // later degrades (Dec 19 2026: Coby White Tier A vanished from
+    // Plays when ProphetX pulled the market minutes after the push).
+    if (!r.suppressed && r.tier) return true;
+    return !r.suppressed && r.bestEv !== null && r.bestEv !== undefined && Number(r.bestEv) >= threshold && isSharpAnchored(r);
+  }), "ev");
+  var plays = activeGame === "all" ? playsAll : playsAll.filter(function (r) { return r.game === activeGame; });
+
+  // +EV plays (top game chips only).
+  // Same sharp-anchor rule as the alerts: a play must clear the
+  // threshold AND be sharp-anchored (2+ books, at least 1 sharp),
+  // so single-book and soft-only rows never look like plays.
+  $("thresholdNote").textContent = "+" + Number(threshold).toFixed(1) + "%";
+  $("plays").innerHTML = plays.length
+    ? plays.map(function (r, i) { return playCardHtml(r, i === 0); }).join("")
+    : '<div class="empty">Nothing clears +' + Number(threshold).toFixed(1) + "% in this view right now\u2026</div>";
+
+  // Rest base: the full comparable set minus the full plays list,
+  // then the Rest section's own game filter. The flagged view is
+  // the same line-differs rows under the same Rest game filter.
+  if (activeRestGame !== "all" && games.indexOf(activeRestGame) === -1) activeRestGame = "all";
+  var restBase = comparable.filter(function (r) { return playsAll.indexOf(r) === -1; });
+  if (activeRestGame !== "all") restBase = restBase.filter(function (r) { return r.game === activeRestGame; });
+  var flagged = activeRestGame === "all" ? flaggedAll : flaggedAll.filter(function (r) { return r.game === activeRestGame; });
+
+  // Rest filters (Dec 2 2026): type + game + prop kind as dropdowns.
+  // typeSelect mirrors the old kind pills exactly (same activeTab
+  // state and behavior). gameSelect sets activeRestGame only — the
+  // Rest section's own game filter, independent of the top chips.
+  // propKindSelect shows only for Props and filters Rest rows by
+  // market; it resets when the type or the sport changes.
+  var typeSel = $("typeSelect");
+  if (typeSel) {
+    typeSel.value = activeTab;
+    typeSel.onchange = function () {
+      activeTab = typeSel.value;
+      if (activeTab !== "props") activePropKind = "all";
+      render();
+    };
+  }
+  var gameSel = $("gameSelect");
+  if (gameSel) {
+    gameSel.innerHTML = "";
+    var optAll = document.createElement("option");
+    optAll.value = "all"; optAll.textContent = "All games";
+    gameSel.appendChild(optAll);
+    games.forEach(function (g) {
+      var o = document.createElement("option");
+      o.value = g; o.textContent = shortGame(g);
+      gameSel.appendChild(o);
+    });
+    gameSel.value = activeRestGame;
+    gameSel.onchange = function () { activeRestGame = gameSel.value; render(); };
+  }
+  var pkSel = $("propKindSelect");
+  if (pkSel) {
+    if (activeTab === "props") {
+      pkSel.classList.remove("hidden");
+      var kinds = [];
+      restBase.forEach(function (r) {
+        if (r.kind === "prop" && r.market && kinds.indexOf(r.market) === -1) kinds.push(r.market);
+      });
+      if (activePropKind !== "all" && kinds.indexOf(activePropKind) === -1) activePropKind = "all";
+      pkSel.innerHTML = "";
+      var pkAll = document.createElement("option");
+      pkAll.value = "all"; pkAll.textContent = "All props";
+      pkSel.appendChild(pkAll);
+      kinds.forEach(function (k) {
+        var o = document.createElement("option");
+        o.value = k; o.textContent = k;
+        pkSel.appendChild(o);
+      });
+      pkSel.value = activePropKind;
+      pkSel.onchange = function () { activePropKind = pkSel.value; render(); };
+    } else {
+      pkSel.classList.add("hidden");
+    }
+  }
+
+  // rest of the board
+  var rest = restBase;
+  if (activeTab === "game") rest = rest.filter(function (r) { return r.kind === "game"; });
+  if (activeTab === "props") rest = rest.filter(function (r) { return r.kind === "prop"; });
+  if (activeTab === "props" && activePropKind !== "all") rest = rest.filter(function (r) { return r.market === activePropKind; });
+  rest = sortRows(rest);
+  lastRest = rest;
+  var restSection = $("restSection");
+  if (activeTab === "flagged") {
+    restSection.classList.add("hidden");
+  } else {
+    restSection.classList.remove("hidden");
+    $("restHeading").textContent = activeTab === "props"
+      ? "Player props \u2014 straight main O/U lines"
+      : "Rest of the board \u2014 DraftKings + FanDuel";
+    $("restSub").classList.toggle("hidden", activeTab !== "props");
+    $("rest").innerHTML = rest.length
+      ? rest.map(boardRowHtml).join("")
+      : '<div class="empty">Nothing else on the board for this filter.</div>';
+  }
+
+  // flagged
+  var flaggedSection = $("flaggedSection");
+  if (activeTab === "props" || !flagged.length) {
+    flaggedSection.classList.add("hidden");
+  } else {
+    flaggedSection.classList.remove("hidden");
+    $("flaggedHeading").textContent = "Flagged \u2014 line differs (" + flagged.length + ")";
+    $("flagged").innerHTML = flagged.map(flaggedRowHtml).join("");
+  }
+
+  // alerts count — follows the top chips (activeGame), as today:
+  // it counts exactly the plays shown above.
+  var alertable = plays.length;
+  $("alertsCount").textContent = alertable + " line" + (alertable === 1 ? "" : "s") +
+    " clear" + (alertable === 1 ? "s" : "") + " +" + Number(threshold).toFixed(1) + "% right now.";
+  $("thresholdInput").value = threshold;
+
+  $("snapshotLabel").textContent = data.snapshotLabel || data.snapshotAt || "";
+  $("updatedLine").textContent = "\u00b7 Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+// Tapped-push wait helpers (Dec 2 2026). The batch id is the
+// snapshot time (YYYYMMDD-HHMM, ET) of the refresh that prepared
+// the push, and that refresh's board carries the batch in
+// recentPushes — so once the loaded board's snapshot is at or past
+// that minute, the board has caught up, and a batch still missing
+// from recentPushes genuinely isn't on the board.
+function batchTimeStr(batchId) {
+  var m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(batchId || "");
+  if (!m) return null;
+  return m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5];
+}
+function pushCaughtUp(batchId) {
+  var t = batchTimeStr(batchId);
+  if (!t) return false;
+  // snapshotAt is an ISO string in ET (the board is built in ET),
+  // so its first 16 chars are the same ET wall time as the batch.
+  var snap = (data && data.snapshotAt) ? String(data.snapshotAt).slice(0, 16) : "";
+  return snap !== "" && snap >= t;
+}
+function stopPushPoll() {
+  if (pushPollTimer) { clearInterval(pushPollTimer); pushPollTimer = null; }
+  pushPollBatchId = null;
+  pushPollDeadline = 0;
+}
+function startPushPoll(batchId) {
+  if (pushPollTimer) {
+    if (pushPollBatchId === batchId) return; // already waiting for this one
+    stopPushPoll();
+  }
+  pushPollBatchId = batchId;
+  pushPollDeadline = Date.now() + PUSH_POLL_TIMEOUT_MS;
+  pushPollTimer = setInterval(function () {
+    if (Date.now() >= pushPollDeadline) {
+      // Waited long enough — remember this batch as waited-out so
+      // render() shows "rolled off" and doesn't poll for it again.
+      pushPollDead = pushPollBatchId;
+      stopPushPoll();
+      loadBoard(false);
+      return;
+    }
+    loadBoard(false);
+  }, PUSH_POLL_MS);
+}
+
+async function loadBoard(manual) {
+  var status = $("refreshStatus");
+  var btn = $("refreshBtn");
+  if (manual) { status.textContent = "Refreshing\u2026"; btn.disabled = true; }
+  try {
+    // Fetch the repo copy and the Pages copy in parallel and show
+    // whichever is newer. The repo copy is normally freshest, but
+    // raw.githubusercontent can serve a stale copy for a few minutes
+    // after a refresh lands; the Pages copy deploys ~30s after each
+    // refresh, so racing both cuts the wait to under a minute.
+    var results = await Promise.allSettled([
+      fetch(DATA_URL + "?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
+      fetch(DATA_FALLBACK_URL + "?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    ]);
+    var boards = results.filter(function (x) { return x.status === "fulfilled" && x.value && x.value.rows; }).map(function (x) { return x.value; });
+    if (!boards.length) throw new Error("both copies failed");
+    boards.sort(function (a, b) {
+      var ta = Date.parse(a.snapshotAt || a.generatedAt || "") || 0;
+      var tb = Date.parse(b.snapshotAt || b.generatedAt || "") || 0;
+      return tb - ta;
+    });
+    data = boards[0];
+    hasLoaded = true;
+    status.textContent = "";
+    render();
+  } catch (e) {
+    status.textContent = "Could not load board \u2014 retrying";
+    if (!hasLoaded) {
+      $("plays").innerHTML = '<div class="empty">Could not load board \u2014 retrying\u2026</div>';
+    }
+  } finally {
+    if (manual) btn.disabled = false;
+  }
+}
+
+function unlock() {
+  $("gate").classList.add("hidden");
+  $("board").classList.remove("hidden");
+  loadBoard(false);
+  if (!refreshTimer) refreshTimer = setInterval(function () { loadBoard(false); }, REFRESH_MS);
+}
+
+async function tryUnlock() {
+  var input = $("pin");
+  var pin = input.value.trim();
+  if (!pin) return;
+  var btn = $("unlockBtn");
+  btn.disabled = true;
+  $("pinError").textContent = "";
+  try {
+    var hash = await sha256Hex(pin);
+    if (hash === PIN_HASH) {
+      // Remember the unlock across app restarts (localStorage, not
+      // sessionStorage, which the app clears on close). Only the
+      // PIN's hash is stored, never the PIN itself — and if the PIN
+      // ever changes, the stored hash no longer matches PIN_HASH, so
+      // everyone gets asked again.
+      try { localStorage.setItem("sl-unlocked", hash); } catch (e) {}
+      unlock();
+    } else {
+      $("pinError").textContent = "Wrong PIN, try again";
+      input.value = "";
+      input.focus();
+    }
+  } catch (e) {
+    $("pinError").textContent = "Wrong PIN, try again";
+    input.value = "";
+    input.focus();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("unlockBtn").addEventListener("click", tryUnlock);
+$("pin").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") tryUnlock();
+});
+$("refreshBtn").addEventListener("click", function () { loadBoard(true); });
+
+var saveBtn = $("saveThreshold");
+$("thresholdInput").addEventListener("input", function () { saveBtn.disabled = false; });
+saveBtn.addEventListener("click", function () {
+  var v = Number($("thresholdInput").value);
+  if (isNaN(v) || v < 0) v = 0;
+  if (v > 50) v = 50;
+  threshold = v;
+  try { localStorage.setItem("sl-threshold", String(v)); } catch (e) {}
+  saveBtn.disabled = true;
+  render();
+});
+
+(function init() {
+  try {
+    if (localStorage.getItem("sl-unlocked") === PIN_HASH) { unlock(); return; }
+  } catch (e) {}
+  $("pin").focus();
+})();
+</script>
+<script>
+  // OneSignal push toggle (v16 API). One button, on and off: the
+  // subscription lives on this device/browser, so each person controls
+  // their own phone. The button lives behind the PIN gate; the SDK init
+  // in <head> only sets up the subscription machinery and shows no
+  // prompt until this button is tapped.
+  (function () {
+    var btn = document.getElementById('pushSubscribe');
+    var statusEl = document.getElementById('pushStatus');
+    var diagEl = document.getElementById('pushDiag');
+    var OS = null;
+    // The OneSignal SDK never registered its worker on this phone (diag
+    // showed "no registration"), and the permission prompt stalls without
+    // one. Register the same worker script ourselves at page load so the
+    // SDK finds an existing registration to use. Same script + scope as
+    // the SDK expects, so it is reused, not replaced.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('OneSignalSDKWorker.js', { scope: './' }).then(function (reg) {
+        window.__swManual = 'registered ' + reg.scope;
+        if (OS) { refreshDiag(OS); }
+      }).catch(function (e) {
+        window.__swManual = 'failed: ' + (e && e.message ? e.message : e);
+        if (OS) { refreshDiag(OS); }
+      });
+    } else {
+      window.__swManual = 'unsupported';
+    }
+    // Keep the diag live so it also shows what happens while a tap hangs.
+    setInterval(function () { if (OS) { refreshDiag(OS); } }, 3000);
+    if (!btn || !statusEl) return;
+    function setStatus(text) { statusEl.textContent = text; }
+    // Tiny on-device diagnostic: shows exactly where push setup sticks,
+    // so a "waiting for prompt" hang can be diagnosed without guessing.
+    function safe(fn, fallback) { try { var v = fn(); return (v === undefined || v === null || v === '') ? fallback : v; } catch (e) { return fallback; } }
+    async function refreshDiag(OneSignal) {
+      if (!diagEl) return;
+      var sw = 'n/a';
+      try {
+        var reg = await navigator.serviceWorker.getRegistration();
+        if (!reg) { sw = 'no registration'; }
+        else {
+          sw = 'registered, scope ' + reg.scope + (reg.active ? ', active' : reg.installing ? ', installing' : reg.waiting ? ', waiting' : ', no active worker');
+        }
+      } catch (e) { sw = 'error: ' + (e && e.message ? e.message : e); }
+      var parts = [
+        'supported: ' + safe(function () { return OneSignal.Notifications.isPushSupported(); }, 'n/a'),
+        'permission: ' + safe(function () { return OneSignal.Notifications.permission; }, 'n/a'),
+        'native permission: ' + safe(function () { return (window.Notification && Notification.permission) || 'n/a'; }, 'n/a'),
+        'standalone: ' + safe(function () { return (window.navigator.standalone === true) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); }, 'n/a'),
+        'opted in: ' + safe(function () { return OneSignal.User.PushSubscription.optedIn; }, 'n/a'),
+        'sub id: ' + safe(function () { var id = OneSignal.User.PushSubscription.id; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
+        'os id: ' + safe(function () { var id = OneSignal.User.onesignalId; return id ? String(id).slice(0, 8) + '…' : 'none'; }, 'n/a'),
+        'init: ' + safe(function () { return window.__osInit || 'pending'; }, 'n/a'),
+        'worker: ' + sw,
+        'manual sw: ' + (window.__swManual || 'pending')
+      ];
+      diagEl.textContent = 'Diag — ' + parts.join(' · ');
+    }
+    function showOn() {
+      btn.textContent = 'Push alerts on \u2014 tap to turn off';
+      btn.disabled = false;
+      setStatus('You will get a push for each new tiered line.');
+      if (OS) { refreshDiag(OS); }
+    }
+    function showOff() {
+      btn.textContent = 'Enable push alerts';
+      btn.disabled = false;
+      setStatus('Get a push on this phone the moment a new tiered line appears.');
+      if (OS) { refreshDiag(OS); }
+    }
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(async function (OneSignal) {
+      OS = OneSignal;
+      try {
+        if (!OneSignal.Notifications.isPushSupported()) {
+          await refreshDiag(OneSignal);
+          setStatus('Push is not available in this browser. On iPhone, add this page to your Home Screen and open it from the icon, then come back here.');
+          return;
+        }
+        if (OneSignal.User.PushSubscription.optedIn) { showOn(); } else { showOff(); }
+        btn.addEventListener('click', async function () {
+          btn.disabled = true;
+          try {
+            if (OneSignal.User.PushSubscription.optedIn) {
+              await OneSignal.User.PushSubscription.optOut();
+              showOff();
+              setStatus('Push alerts off. Tap the button any time to turn them back on.');
+            } else {
+              setStatus('Waiting for the permission prompt\u2026');
+              // Ask iOS directly, as the first call inside this tap:
+              // iOS only shows the prompt while the tap gesture is fresh,
+              // and OneSignal's wrapper does async setup first, so by the
+              // time it asks, the gesture has expired and the prompt never
+              // appears (and its promise just hangs). The native call here
+              // runs synchronously in the gesture.
+              var granted = false;
+              try {
+                var nativePerm = await Notification.requestPermission();
+                granted = (nativePerm === 'granted');
+              } catch (e3) { granted = false; }
+              // Always ask OneSignal too, even when the native call already
+              // granted: OneSignal tracks permission in its own state, and
+              // the Diag showed it still reading false after a native grant.
+              // optIn() waits on that state, so it hangs forever unless
+              // OneSignal itself observes the grant. When permission is
+              // already granted this resolves at once with no prompt.
+              // Bound to 5s: OneSignal's wrapper has hung before, and it
+              // must never block the flow when the native grant is in hand.
+              try {
+                var osGranted = await Promise.race([
+                  OneSignal.Notifications.requestPermission(),
+                  new Promise(function (res) { setTimeout(function () { res('timeout'); }, 5000); })
+                ]);
+                granted = granted || (osGranted === true);
+              } catch (e4) { /* keep the native result */ }
+              if (!granted) {
+                setStatus('Notifications blocked. On iPhone, remove the Home Screen icon and re-add it, then try again.');
+                btn.disabled = false;
+                return;
+              }
+              setStatus('Permission granted \u2014 finishing setup\u2026');
+              // optIn() has hung silently before, so bound it: 20s, then
+              // report the failure instead of spinning forever.
+              var optInDone = false;
+              try {
+                await Promise.race([
+                  OneSignal.User.PushSubscription.optIn().then(function () { optInDone = true; }),
+                  new Promise(function (res) { setTimeout(res, 20000); })
+                ]);
+              } catch (e5) {
+                setStatus('Could not finish setup (' + (e5 && e5.message ? e5.message : e5) + ') \u2014 try again.');
+                btn.disabled = false;
+                await refreshDiag(OneSignal);
+                return;
+              }
+              if (!optInDone) {
+                setStatus('Setup timed out while creating the subscription \u2014 close and reopen the app, then try again.');
+                btn.disabled = false;
+                await refreshDiag(OneSignal);
+                return;
+              }
+              showOn();
+              // Re-apply the stored toggle tags now that this device
+              // has a OneSignal id (addTag is a no-op before subscribing).
+              try {
+                if (window.applyNotifyTags) { window.applyNotifyTags(); }
+              } catch (e6) {}
+            }
+          } catch (e) {
+            setStatus('Could not change push settings \u2014 try again.');
+            if (OneSignal.User.PushSubscription.optedIn) { showOn(); } else { showOff(); }
+          }
+        });
+      } catch (e) {
+        setStatus('Push setup failed to load \u2014 try reloading the page.');
+      }
+    });
+  })();
+</script>
+</body>
+</html>
