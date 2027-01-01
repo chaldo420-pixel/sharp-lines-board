@@ -20015,3 +20015,4 @@
 {"date": "2027-01-01", "ts": "2027-01-01T16:22:21.570423-05:00", "calls": 2, "mode": "pages", "note": "bet links: 2 event(s)"}
 {"date": "2027-01-01", "ts": "2027-01-01T16:24:13.307777-05:00", "calls": 3, "mode": "pages", "note": "NBA 6 events (bulk), 36 game rows, 256 prop groups; NHL 1 events (bulk), 6 game rows, 47 prop groups; NFL 15 events (bulk), 90 game rows, 478 prop groups"}
 {"date": "2027-01-01", "ts": "2027-01-01T16:24:31.896395-05:00", "calls": 3, "mode": "pages", "note": "bet links: 3 event(s)"}
+{"date": "2027-01-01", "ts": "2027-01-01T16:26:40.887027-05:00", "calls": 3, "mode": "pages", "note": "NBA 6 events (bulk), 36 game rows, 256 prop groups; NHL 1 events (bulk), 6 game rows, 47 prop groups; NFL 0 events (bulk) (fetch failed)"}
